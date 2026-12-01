@@ -1,6 +1,6 @@
 {
   "name": "@shelamkoff/carousel",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Framework-agnostic JavaScript carousel and slider with responsive layouts, loop mode, touch gestures, animations, accessibility, and composable plugins",
   "type": "module",
   "sideEffects": [
@@ -26,10 +26,11 @@
     "demo": "node scripts/build-demo.mjs && node scripts/dev-server.mjs /index.html",
     "test": "node --test",
     "test:browser": "playwright test",
+    "test:package": "node scripts/check-package.mjs",
     "benchmark": "node scripts/benchmark-performance.mjs",
     "typecheck": "tsc -p type-tests/tsconfig.json",
     "check": "npm run test && npm run typecheck && npm run build && npm run build:demo",
-    "prepublishOnly": "npm run check",
+    "prepublishOnly": "npm run check && npm run test:package",
     "prepack": "npm run build",
     "prepare": "npm run build"
   },

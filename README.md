@@ -148,7 +148,7 @@ Factories and cleanup hooks are synchronous. Promise results are rejected throug
 | `breakpoints` | `Record<number, Partial<CarouselResponsiveOptions>>` | none | Options applied when the viewport is at least the numeric width. |
 | `plugins` | `CarouselPlugin[]` | `[]` | Plugins installed during construction. |
 
-Breakpoint values override base options. The carousel retains unchanged slide DOM on breakpoint changes, collection mutations and `update(options)`. **Migration:** `update()` no longer reruns content renderers. Use `refresh(index)` for one slide or `refresh()` for the collection when an explicit content reset is needed. Navigation animations are disabled when the user prefers reduced motion (`prefers-reduced-motion: reduce`).
+Breakpoint values override base options. Breakpoint changes, collection mutations and `update(options)` reuse the DOM of unaffected slides. Call `refresh(index)` to rerender one slide or `refresh()` to rerender the collection. Navigation completes immediately when the user prefers reduced motion (`prefers-reduced-motion: reduce`).
 
 ```js
 const carousel = new Carousel('#gallery', slides, {
@@ -705,13 +705,15 @@ export function createProgressPlugin() {
 
 The frozen context exposes owned event subscriptions, navigation and collection commands, read-only state and resolved options, live DOM getters, position methods for gesture/effect plugins, `getRenderState()` and `refreshLayout()`. `getPlugin(name)` returns an already installed optional plugin or `undefined`. Context subscriptions are removed automatically. The plugin must still release its own DOM, global listeners, observers, timers, animation frames, object URLs, and third-party instances in `destroy()`.
 
-Use `getNavigationGeometry()` for physical positions, `getNavigationTarget(1 | -1, fromIndex?)` for a resolved next/previous destination, and `getPageTargets(anchorIndex?)` for pagination. They share the core's bounds and loop rules and support variable geometry. `getStep()` and the mutable legacy `getLoopEngine()` adapter remain available for existing integrations; new plugins should use the immutable model and resolved target methods.
+Use `getNavigationGeometry()` for physical positions, `getNavigationTarget(1 | -1, fromIndex?)` for a resolved next or previous destination, and `getPageTargets(anchorIndex?)` for pagination. They use the core's bounds and loop rules and support variable geometry. `goToAfterDrag(index, fromIndex)` completes a gesture using the logical index captured at pointer down.
+
+`getStep()` returns the nominal slide step in pixels. `getLoopEngine()` returns the loop adapter or `null` in finite mode.
 
 For a custom continuous-motion controller, `startContinuousScroll(velocity)` requests the core animation clock using signed pixels per second. It returns an owned `{ isRunning(), stop() }` handle, or `null` when navigation/dragging is active or there is no movement in that direction. Revoking the plugin context stops its motion; an obsolete handle cannot stop replacement navigation. The render phase is `'scroll'` and `transitionProgress` is `null`. Crossing a nearest-slide boundary emits `slide:change`; continuous movement does not synthesize per-slide `slide:beforeChange` or transition start/end events. The built-in Auto scroll plugin adds user preferences, pause policies and state notifications to this lower-level primitive.
 
 If `install()` throws, the carousel rolls back context subscriptions and invokes the plugin cleanup. Make `destroy()` safe after partial installation.
 
-Plugin `install()` and `destroy()` must return synchronously. Promise/thenable results throw a `TypeError`; rejected results are consumed, installation is rolled back, and removal still revokes the context. Earlier versions did not check these return values and could leave a rejected asynchronous installation registered. Start asynchronous work inside a synchronous `install()`, handle its errors, and cancel it in synchronous `destroy()` (for example with `AbortController`). The carousel cannot cancel arbitrary asynchronous code that a plugin has already started.
+Plugin `install()` and `destroy()` are synchronous. Returning a Promise or thenable throws a `TypeError`. The carousel handles rejections, rolls back failed installations, and revokes the context on removal. Plugins own any asynchronous work they start and cancel it in `destroy()`.
 
 ## Verification
 

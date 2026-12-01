@@ -18,14 +18,21 @@ for (const name of cases) {
   test(name, async ({ page }) => {
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
+    const usesClock = name === 'effects receive frame progress for slide, fade and cover transitions'
+    const clockStart = Date.UTC(2026, 0, 1)
+    if (usesClock) await page.clock.install({ time: new Date(clockStart) })
     if (name.startsWith('reduced motion')) await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.route('**/__api__', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
       <link rel="stylesheet" href="/styles/carousel.css">
       <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>` }))
     await page.goto('/__api__')
+    if (usesClock) {
+      await page.clock.pauseAt(new Date(clockStart + 60_000))
+      await page.exposeFunction('advanceCarouselClock', milliseconds => page.clock.runFor(milliseconds))
+    }
     await page.evaluate(async name => {
       const { scenarios } = await import('/tests/browser/api-cases.js')
-      await scenarios[name]()
+      await scenarios[name](window.advanceCarouselClock)
     }, name)
     expect(errors).toEqual([])
   })

@@ -46,6 +46,7 @@ export class TrackRenderer {
   #expanding = false
   #layoutOptions = { layout: 'standard' }
   #lastSlots = null
+  #slotInputs = null
   #failedLayout = false
   #onLayoutError = null
   #onGeometryError = null
@@ -130,6 +131,7 @@ export class TrackRenderer {
     const revision = this.#revision
     const retired = this.#copies
     this.#copies = []
+    this.#slotInputs = null
     // Custom element callbacks may rebuild or destroy while copies detach.
     // Retire the complete old set without touching a nested rebuild's copies.
     for (const node of retired) node.remove()
@@ -380,8 +382,8 @@ export class TrackRenderer {
     this.#geometry = measured
     this.#lastSlots = null
 
-    for (const el of this.getPositionElements()) {
-      const slideSize = measured.slides[Number(el.dataset.index)]?.size ?? this.#slideSize
+    for (const [index, el] of this.getPositionElements().entries()) {
+      const slideSize = measured.slides[index % measured.count]?.size ?? this.#slideSize
       el.style.width = this.#vertical ? '100%' : slideSize + 'px'
       el.style.minWidth = this.#vertical ? '0' : slideSize + 'px'
       el.style.height = this.#vertical ? slideSize + 'px' : ''
@@ -463,15 +465,27 @@ export class TrackRenderer {
       ? `translate3d(0, ${offset}px, 0)` : `translate3d(${offset}px, 0, 0)`
   }
 
+  #getSlotInputs() {
+    const count = this.#slideElements.length
+    const size = count + (this.#isLoop ? this.#copies.length : 0)
+    if (this.#slotInputs?.elements.length === size) return this.#slotInputs
+
+    // Originals are followed by complete copy cycles in logical slide order.
+    // This metadata stays stable across renders and does not depend on DOM attributes.
+    const elements = this.getPositionElements()
+    const descriptors = elements.map((_, slot) => ({ index: slot % count, copy: Math.floor(slot / count) }))
+    this.#slotInputs = { elements, descriptors }
+    return this.#slotInputs
+  }
+
   /** Numeric geometry is calculated once and shared with effects, never read back from CSS. */
   #baseSlots(position, engine) {
-    const elements = this.getPositionElements()
     const geometry = this.#geometry
     if (!geometry) return []
-    return geometry.getSlots(elements.map(element => ({
-      index: Number(element.dataset.index), copy: Number(element.dataset.carouselCopy ?? 0),
-    })), position, !!engine, this.#lastViewportSize)
-      .map((slot, index) => ({ ...slot, element: elements[index] }))
+    const { elements, descriptors } = this.#getSlotInputs()
+    const slots = geometry.getSlots(descriptors, position, !!engine, this.#lastViewportSize)
+    for (let index = 0; index < slots.length; index += 1) slots[index].element = elements[index]
+    return slots
   }
 
   getRenderSlots(position, engine) { return this.#lastSlots ?? this.#baseSlots(position, engine) }
@@ -596,6 +610,7 @@ export class TrackRenderer {
     }
 
     this.#slideElements = next
+    this.#slotInputs = null
     this.#sourceKeys = layout.keys ?? [...slides]
     this.#sourceSlides = [...slides]
     this.#sourceContent = slides.map(slide => slide.content)
@@ -638,6 +653,7 @@ export class TrackRenderer {
     this.#geometry = null
     this.#layoutOptions = { layout: 'standard' }
     this.#lastSlots = null
+    this.#slotInputs = null
     this.#copies = []
     this.#root = null
     this.#viewport = null

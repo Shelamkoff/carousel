@@ -2,8 +2,6 @@ import { Carousel, createSlideEffect, createFocusEffect, createParallax, createD
   createArrows, createControls, createLazyLoad } from '../../src/index.js'
 
 const check = (condition, message) => { if (!condition) throw new Error(message) }
-const frame = () => new Promise(requestAnimationFrame)
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 function mount(options = {}, count = 4) {
   const host = document.createElement('form')
@@ -108,14 +106,17 @@ export const scenarios = {
     } finally { f.destroy() }
   },
 
-  async 'effects receive frame progress for slide, fade and cover transitions'() {
+  async 'effects receive frame progress for slide, fade and cover transitions'(advanceClock) {
     for (const transition of ['slide', 'fade', 'pixel']) {
       const f = mount({ transition, transitionDuration: 120 })
       try {
         const frames = []
         f.carousel.use(createSlideEffect({ name: 'timeline', create() { return { render(value) { frames.push(value) } } } }))
-        const done = new Promise(resolve => f.carousel.once('transition:end', resolve))
-        f.carousel.next(); await done; await frame()
+        let completed = false
+        f.carousel.once('transition:end', () => { completed = true })
+        f.carousel.next()
+        await advanceClock(200)
+        check(completed, `${transition} must emit transition:end`)
         check(frames.some(value => value.transitionProgress > 0 && value.transitionProgress < 1), `${transition} must share intermediate frames`)
         check(frames.some(value => value.phase === 'idle' && value.index === 1), `${transition} must publish settled state`)
         if (transition === 'fade') {
@@ -123,7 +124,7 @@ export const scenarios = {
         }
         f.carousel.next(); f.carousel.update({ gap: 10 })
         const count = frames.length
-        await pause(220)
+        await advanceClock(220)
         check(frames.length === count, `${transition} must not publish retired frames`)
       } finally { f.destroy() }
     }

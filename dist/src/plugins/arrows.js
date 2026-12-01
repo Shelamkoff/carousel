@@ -31,20 +31,15 @@ export function createArrows(options = {}) {
 
   function updateVisibility() {
     if (!ctx || !prevBtn || !nextBtn) return
-    const count = ctx.getSlideCount()
-    if (count <= 1) {
-      prevBtn.style.display = 'none'
-      nextBtn.style.display = 'none'
-      return
-    }
-    if (!hideOnEdge) {
-      prevBtn.style.display = ''
-      nextBtn.style.display = ''
-      return
-    }
+    const hasSlides = ctx.getSlideCount() > 1
+    const showPrevious = hasSlides && (!hideOnEdge || canNavigate(ctx, -1))
+    const showNext = hasSlides && (!hideOnEdge || canNavigate(ctx, 1))
+    const focused = viewport?.getRootNode?.()?.activeElement ?? viewport?.ownerDocument?.activeElement
+    prevBtn.style.display = showPrevious ? '' : 'none'
+    nextBtn.style.display = showNext ? '' : 'none'
 
-    prevBtn.style.display = canNavigate(ctx, -1) ? '' : 'none'
-    nextBtn.style.display = canNavigate(ctx, 1) ? '' : 'none'
+    if (focused === prevBtn && !showPrevious && showNext) nextBtn.focus({ preventScroll: true })
+    else if (focused === nextBtn && !showNext && showPrevious) prevBtn.focus({ preventScroll: true })
   }
 
   return {

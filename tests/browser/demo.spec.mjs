@@ -159,6 +159,7 @@ test('the live demo reveals arrows over the slide and hides them after a mouse c
   await expect(previous).toHaveCSS('opacity', '0')
   await expect(next).toHaveCSS('opacity', '0')
   await viewport.hover()
+  await expect(previous).toHaveCSS('opacity', '1')
   await previous.click()
   await expect(status).toHaveText('Slide 1 of 3')
   expect(errors).toEqual([])

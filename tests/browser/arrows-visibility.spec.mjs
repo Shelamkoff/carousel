@@ -197,6 +197,25 @@ test('mouse navigation does not pin arrows open after the pointer leaves', async
   }
 })
 
+test('keyboard focus moves to the remaining arrow at a finite edge', async ({ page }) => {
+  await openFixture(page)
+  await mount(page, { count: 2, options: { loop: false } })
+  const { prev, next } = controls(page)
+  await page.getByRole('button', { name: 'Before gallery' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(next).toBeFocused()
+
+  await page.keyboard.press('Enter')
+  await expectIndex(page, 1)
+  await expect(next).toBeHidden()
+  await expect(prev).toBeFocused()
+
+  await page.keyboard.press('Enter')
+  await expectIndex(page, 0)
+  await expect(prev).toBeHidden()
+  await expect(next).toBeFocused()
+})
+
 for (const keyboard of [false, true]) {
   test(`Tab reveals arrows without scrolling the viewport (${keyboard ? 'keyboard plugin' : 'buttons only'})`, async ({ page }) => {
     await openFixture(page)

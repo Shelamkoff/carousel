@@ -37,6 +37,9 @@ jobs:
       - name: Run tests, typecheck and package build
         run: npm run check
 
+      - name: Verify the installed npm archive
+        run: npm run test:package
+
       - name: Verify committed distribution
         run: git diff --exit-code -- dist demo-assets
 

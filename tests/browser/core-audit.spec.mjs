@@ -36,6 +36,33 @@ test('finite fractional layouts reach one stable final logical index', async ({ 
   expect(result.changes).toBe(result.finalChanges)
 })
 
+test('render slots follow reordered originals and retire copies when looping is disabled', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { Carousel } = await import('/src/index.js')
+    const host = document.createElement('div')
+    host.style.width = '320px'
+    document.body.append(host)
+    const carousel = new Carousel(host, [
+      { id: 'alpha', content: 'Alpha' }, { id: 'beta', content: 'Beta' },
+    ], { loop: true, slidesPerView: 2.25, transitionDuration: 0 })
+    const slots = () => carousel.getRenderState().slides.map(({ copy, index, element }) =>
+      [copy, index, element.textContent])
+    try {
+      const before = slots()
+      carousel.moveSlide(0, 1)
+      const reordered = slots()
+      carousel.update({ loop: false })
+      return { before, reordered, finite: slots() }
+    } finally { carousel.destroy() }
+  })
+
+  expect(result).toEqual({
+    before: [[0, 0, 'Alpha'], [0, 1, 'Beta'], [1, 0, 'Alpha'], [1, 1, 'Beta'], [2, 0, 'Alpha'], [2, 1, 'Beta']],
+    reordered: [[0, 0, 'Beta'], [0, 1, 'Alpha'], [1, 0, 'Beta'], [1, 1, 'Alpha'], [2, 0, 'Beta'], [2, 1, 'Alpha']],
+    finite: [[0, 0, 'Beta'], [0, 1, 'Alpha']],
+  })
+})
+
 test('interrupting a finite transition at its rounded index settles to an aligned position', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { Carousel } = await import('/src/index.js')
