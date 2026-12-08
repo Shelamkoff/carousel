@@ -61,7 +61,7 @@ export function createThumbnails(options = {}) {
     if (!container || !ctx) return
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
-    container.innerHTML = ''
+    container.replaceChildren()
     thumbEls = []
     thumbImages = []
     thumbSources = []

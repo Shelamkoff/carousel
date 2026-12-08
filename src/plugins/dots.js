@@ -64,7 +64,7 @@ export function createDots(options = {}) {
     if (!container || !ctx) return
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
-    container.innerHTML = ''
+    container.replaceChildren()
     dotEls = []
 
     const targets = getTargets()

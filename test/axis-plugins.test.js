@@ -64,6 +64,7 @@ function fixture({ orientation = 'vertical', count = 5, perView = 1, perScroll =
   eventWindow.cancelAnimationFrame = id => frames.delete(id)
   const document = { defaultView: eventWindow, body: node('body'), activeElement: null }
   document.createElement = tag => Object.assign(node(tag), { ownerDocument: document })
+  document.createElementNS = (_namespace, tag) => document.createElement(tag)
   viewport.ownerDocument = document
   viewport.style.touchAction = 'manipulation'
   const events = new Map()

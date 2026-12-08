@@ -132,7 +132,7 @@ class Element {
 
 const clock = { now: 0, next: 0, frames: new Map() }
 globalThis.HTMLElement = Element
-globalThis.document = { createElement: tag => new Element(tag), getElementById: () => null, querySelector: () => null, body: new Element('body') }
+globalThis.document = { createElement: tag => new Element(tag), createElementNS: (_namespace, tag) => new Element(tag), getElementById: () => null, querySelector: () => null, body: new Element('body') }
 globalThis.window = new Element('window')
 globalThis.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
 globalThis.ResizeObserver = class {

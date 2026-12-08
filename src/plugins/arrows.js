@@ -1,8 +1,25 @@
 import { canNavigate } from './navigation.js'
 
-const ARROW_SVG = {
-  prev: '<svg class="carousel__arrow-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6l6 6"/></svg>',
-  next: '<svg class="carousel__arrow-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6l-6 6"/></svg>',
+const SVG_NS = 'http://www.w3.org/2000/svg'
+const ARROW_PATH = { prev: 'M15 6l-6 6l6 6', next: 'M9 6l6 6l-6 6' }
+
+function setArrowContent(button, direction, markup) {
+  if (markup !== undefined) {
+    // Custom markup remains an explicit, application-owned HTML sink.
+    button.innerHTML = markup
+    return
+  }
+  const document = button.ownerDocument ?? globalThis.document
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  for (const [name, value] of Object.entries({
+    class: 'carousel__arrow-icon', width: '24', height: '24', viewBox: '0 0 24 24',
+    fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round',
+    'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false',
+  })) svg.setAttribute(name, value)
+  const path = document.createElementNS(SVG_NS, 'path')
+  path.setAttribute('d', ARROW_PATH[direction])
+  svg.appendChild(path)
+  button.appendChild(svg)
 }
 
 /**
@@ -57,7 +74,7 @@ export function createArrows(options = {}) {
       if (options.prevHTML === undefined) prevBtn.className += ' carousel__arrow--default-icon'
       prevBtn.type = 'button'
       prevBtn.setAttribute('aria-label', 'Previous slide')
-      prevBtn.innerHTML = options.prevHTML ?? ARROW_SVG.prev
+      setArrowContent(prevBtn, 'prev', options.prevHTML)
       prevBtn.addEventListener('click', () => context.prev())
 
       nextBtn = document.createElement('button')
@@ -65,7 +82,7 @@ export function createArrows(options = {}) {
       if (options.nextHTML === undefined) nextBtn.className += ' carousel__arrow--default-icon'
       nextBtn.type = 'button'
       nextBtn.setAttribute('aria-label', 'Next slide')
-      nextBtn.innerHTML = options.nextHTML ?? ARROW_SVG.next
+      setArrowContent(nextBtn, 'next', options.nextHTML)
       nextBtn.addEventListener('click', () => context.next())
 
       viewport.appendChild(prevBtn)

@@ -22,6 +22,7 @@ function element(tag = 'div') {
     getAttribute(name) { return attributes.get(name) ?? null },
     removeAttribute(name) { attributes.delete(name) },
     appendChild(child) { this.children.push(child); return child },
+    replaceChildren(...children) { this.children = [...children] },
     set innerHTML(value) { this.children = [] },
     remove() {},
     addEventListener(event, handler) { listeners.set(event, handler) },
@@ -381,7 +382,7 @@ test('loop pagination survives removal of the last slide, repopulation and plugi
 
 test('pagination and arrows never expose a nonexistent slide when slidesPerView is below one', () => {
   const originalDocument = globalThis.document
-  globalThis.document = { createElement: element }
+  globalThis.document = { createElement: element, createElementNS: (_namespace, tag) => element(tag) }
   try {
     const root = element()
     const context = navigationContext(root, { getIndex: () => 2, getSlidesPerView: () => 0.5 })
@@ -664,5 +665,50 @@ test('swipe captures only horizontal drags and suppresses their ensuing pointer 
     assert.deepEqual(click(1), { prevented: false, stopped: false })
   } finally {
     plugin.destroy()
+  }
+})
+
+test('built-in navigation installs and rebuilds without any string HTML sink', () => {
+  const originalDocument = globalThis.document
+  const strictElement = tag => {
+    const node = element(tag)
+    Object.defineProperty(node, 'innerHTML', {
+      set() { throw new TypeError('Trusted Types require TrustedHTML') },
+    })
+    return node
+  }
+  globalThis.document = {
+    createElement: strictElement,
+    createElementNS(namespace, tag) {
+      assert.equal(namespace, 'http://www.w3.org/2000/svg')
+      return strictElement(tag)
+    },
+  }
+  const root = strictElement('div')
+  const navigations = []
+  const context = navigationContext(root, {
+    goTo(index) { navigations.push(index) },
+    next() { navigations.push('next') },
+  })
+  const plugins = [createArrows(), createDots(), createThumbnails()]
+  try {
+    for (const plugin of plugins) plugin.install(context)
+    const [prev, next, dots, thumbs] = root.children
+    assert.equal(prev.children[0].tagName, 'SVG')
+    assert.equal(next.children[0].children[0].getAttribute('d'), 'M9 6l6 6l-6 6')
+    assert.equal(dots.children.length, 3)
+    assert.equal(thumbs.children.length, 3)
+    const oldDot = dots.children[1]
+    context.emit('resize')
+    assert.notEqual(dots.children[1], oldDot)
+    oldDot.click()
+    next.click()
+    dots.children[1].click()
+    thumbs.children[2].click()
+    assert.deepEqual(navigations, ['next', 1, 2])
+  } finally {
+    for (const plugin of plugins) plugin.destroy()
+    if (originalDocument === undefined) delete globalThis.document
+    else globalThis.document = originalDocument
   }
 })
