@@ -1,0 +1,115 @@
+name: Rector integration candidate
+
+# Test the actual candidate archive before publication. This does not replace
+# Rector's own locked-dependency acceptance gate or publish an npm version.
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'src/**'
+      - 'styles/**'
+      - 'dist/**'
+      - 'package.json'
+      - 'scripts/build-package.mjs'
+      - '.github/workflows/rector-integration.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rector-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Rector candidate (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - name: Checkout candidate Carousel
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: carousel
+          persist-credentials: false
+      - name: Checkout verified Rector integration fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Shelamkoff/editor
+          # Pin the complete fixture, including its browser-error ledger.
+          ref: fecebb42483f825a5991cf3475f6d4676868bc36
+          path: rector
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Build and pack the exact candidate
+        working-directory: carousel
+        run: |
+          npm run build
+          git diff --exit-code -- dist
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/carousel-pack.json"
+          node --input-type=module -e '
+            import { readFileSync, appendFileSync } from "node:fs"
+            const [file, environment, temporary] = process.argv.slice(1)
+            const reports = JSON.parse(readFileSync(file, "utf8"))
+            if (reports.length !== 1 || reports[0].name !== "@shelamkoff/carousel") throw new Error("Unexpected candidate archive")
+            const { filename, integrity, version } = reports[0]
+            if (!/^shelamkoff-carousel-[a-zA-Z0-9.+-]+\.tgz$/.test(filename) || !integrity) throw new Error("Invalid archive report")
+            console.log(JSON.stringify({ version, filename, integrity }))
+            appendFileSync(environment, "CAROUSEL_ARCHIVE=" + temporary + "/" + filename + "\n")
+          ' "$RUNNER_TEMP/carousel-pack.json" "$GITHUB_ENV" "$RUNNER_TEMP"
+      - name: Install Rector's locked dependencies
+        working-directory: rector
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the archive and install only the candidate package in this test workspace
+        working-directory: rector
+        run: |
+          archive_root=$(mktemp -d "$RUNNER_TEMP/carousel-archive.XXXXXX")
+          tar -xzf "$CAROUSEL_ARCHIVE" --strip-components=1 -C "$archive_root"
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            import { createHash } from "node:crypto"
+            import assert from "node:assert/strict"
+            const [archive, directory, report] = process.argv.slice(1)
+            const metadata = JSON.parse(readFileSync(report, "utf8"))[0]
+            const candidate = JSON.parse(readFileSync(directory + "/package.json", "utf8"))
+            const locked = JSON.parse(readFileSync("package-lock.json", "utf8")).packages["node_modules/@shelamkoff/carousel"]
+            const integrity = "sha512-" + createHash("sha512").update(readFileSync(archive)).digest("base64")
+            assert.equal(integrity, metadata.integrity)
+            assert.equal(candidate.name, "@shelamkoff/carousel")
+            assert.equal(candidate.version, metadata.version)
+            assert.deepEqual(candidate.dependencies ?? {}, locked.dependencies ?? {}, "Resolve new transitive dependencies before testing a changed dependency contract")
+            assert.deepEqual(candidate.optionalDependencies ?? {}, locked.optionalDependencies ?? {})
+            assert.deepEqual(candidate.peerDependencies ?? {}, locked.peerDependencies ?? {})
+            console.log(JSON.stringify({ candidate: candidate.version, registryBaseline: locked.version, integrity }))
+          ' "$CAROUSEL_ARCHIVE" "$archive_root" "$RUNNER_TEMP/carousel-pack.json"
+          rm -rf node_modules/@shelamkoff/carousel
+          mv "$archive_root" node_modules/@shelamkoff/carousel
+          git diff --exit-code -- package.json package-lock.json
+      - name: Install isolated Playwright
+        run: npm install --prefix "$RUNNER_TEMP/rector-playwright" --no-audit --no-fund --ignore-scripts --save-exact playwright@1.65.2
+      - name: Install the browser
+        run: node "$RUNNER_TEMP/rector-playwright/node_modules/playwright/cli.js" install --with-deps "$ENGINE"
+      - name: Run Rector Carousel matrix with the candidate
+        working-directory: rector
+        env:
+          EDITOR_PLAYWRIGHT_PATH: ${{ runner.temp }}/rector-playwright/node_modules/playwright/index.mjs
+          EDITOR_BROWSER_PAGE: carousel.html
+          EDITOR_RESULTS_DIR: ${{ runner.temp }}/rector-candidate-results
+        run: node tests/browser/portable-run.mjs "$ENGINE"
+      - name: Upload candidate results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rector-candidate-${{ matrix.engine }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/rector-candidate-results/
+            ${{ runner.temp }}/carousel-pack.json
+          retention-days: 7
