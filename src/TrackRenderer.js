@@ -30,8 +30,8 @@ export class TrackRenderer {
   #resizeObserver = null
   /** @type {ResizeObserver | null} */
   #slideResizeObserver = null
-  /** @type {number} */
-  #observedLayoutFrame = 0
+  /** @type {{ id: number | null, cancel: (id: number) => void } | null} */
+  #observedLayoutFrame = null
   /** @type {number} */
   #slidesPerView = 1
   /** @type {number} */
@@ -195,52 +195,65 @@ export class TrackRenderer {
     this.#lastViewportSize = this.#measureViewportSize()
     this.#lastViewportCrossSize = this.#vertical ? this.#viewport.offsetWidth : 0
     const Observer = this.#view?.ResizeObserver ?? ResizeObserver
-    this.#resizeObserver = new Observer(() => {
-      if (this.#viewport && (this.#measureViewportSize() !== this.#lastViewportSize
-        || (this.#vertical && this.#viewport.offsetWidth !== this.#lastViewportCrossSize))) {
-        this.#scheduleObservedLayout()
-      }
+    const observer = new Observer(() => {
+      // Delivery only invalidates layout. Measuring offsetWidth/offsetHeight
+      // here can force synchronous layout during ResizeObserver delivery.
+      if (this.#resizeObserver === observer) this.#scheduleObservedLayout()
     })
-    this.#resizeObserver.observe(this.#viewport)
+    this.#resizeObserver = observer
+    observer.observe(this.#viewport)
   }
 
   #setupSlideResizeObserver() {
-    this.#slideResizeObserver?.disconnect()
+    const previous = this.#slideResizeObserver
     this.#slideResizeObserver = null
+    previous?.disconnect()
     if (!this.#isLoop && !this.#expanding) return
     const Observer = this.#view?.ResizeObserver ?? ResizeObserver
-    this.#slideResizeObserver = new Observer(() => this.#scheduleObservedLayout())
-    for (const slide of this.#slideElements) this.#slideResizeObserver.observe(slide)
+    const observer = new Observer(() => {
+      if (this.#slideResizeObserver === observer) this.#scheduleObservedLayout()
+    })
+    this.#slideResizeObserver = observer
+    for (const slide of this.#slideElements) observer.observe(slide)
   }
 
   #scheduleObservedLayout() {
-    if (this.#observedLayoutFrame) return
-    // Slide widths can change intrinsic media height and hence the observed
-    // viewport. Apply layout outside ResizeObserver delivery to avoid a loop.
+    if (!this.#viewport || this.#observedLayoutFrame !== null) return
+    // Read and write geometry only in an owned frame outside observer delivery.
+    // A canceled callback must not consume or mutate a later mount's frame.
     const requestFrame = this.#view?.requestAnimationFrame?.bind(this.#view) ?? requestAnimationFrame
-    this.#observedLayoutFrame = requestFrame(() => {
-      this.#observedLayoutFrame = 0
-      if (!this.#viewport) return
-      const size = this.#measureViewportSize()
-      const crossSize = this.#vertical ? this.#viewport.offsetWidth : 0
-      if (size !== this.#lastViewportSize || crossSize !== this.#lastViewportCrossSize) {
-        this.#lastViewportSize = size
-        this.#lastViewportCrossSize = crossSize
-        const previousSlideSize = this.#slideSize
-        if (!this.#recalcSlideSize()) return
-        this.#onResize?.(previousSlideSize)
-      } else {
-        this.#updateTrackHeight()
-      }
-    })
+    const cancelFrame = this.#view?.cancelAnimationFrame?.bind(this.#view) ?? cancelAnimationFrame
+    const frame = { id: null, cancel: cancelFrame }
+    this.#observedLayoutFrame = frame
+    try {
+      frame.id = requestFrame(() => {
+        if (this.#observedLayoutFrame !== frame) return
+        this.#observedLayoutFrame = null
+        if (!this.#viewport) return
+        const size = this.#measureViewportSize()
+        const crossSize = this.#vertical ? this.#viewport.offsetWidth : 0
+        if (size !== this.#lastViewportSize || crossSize !== this.#lastViewportCrossSize) {
+          this.#lastViewportSize = size
+          this.#lastViewportCrossSize = crossSize
+          const previousSlideSize = this.#slideSize
+          if (!this.#recalcSlideSize()) return
+          this.#onResize?.(previousSlideSize)
+        } else {
+          this.#updateTrackHeight()
+        }
+      })
+      // Also handle a host that retires the owner while registering a frame.
+      if (this.#observedLayoutFrame !== frame) frame.cancel(frame.id)
+    } catch (error) {
+      if (this.#observedLayoutFrame === frame) this.#observedLayoutFrame = null
+      throw error
+    }
   }
 
   #cancelObservedLayout() {
-    if (this.#observedLayoutFrame) {
-      const cancelFrame = this.#view?.cancelAnimationFrame?.bind(this.#view) ?? cancelAnimationFrame
-      cancelFrame(this.#observedLayoutFrame)
-    }
-    this.#observedLayoutFrame = 0
+    const frame = this.#observedLayoutFrame
+    this.#observedLayoutFrame = null
+    if (frame?.id !== null && frame?.id !== undefined) frame.cancel(frame.id)
   }
 
   /** @param {(previousSlideSize: number) => void} cb */
@@ -550,8 +563,9 @@ export class TrackRenderer {
     if (!this.#track) return
     const revision = ++this.#revision
     this.#cancelObservedLayout()
-    this.#slideResizeObserver?.disconnect()
+    const previousObserver = this.#slideResizeObserver
     this.#slideResizeObserver = null
+    previousObserver?.disconnect()
     this.#configureCopies(0) // discard old visual copies
     if (this.#revision !== revision) return
     this.#isLoop = layout.loop ?? false
@@ -642,10 +656,12 @@ export class TrackRenderer {
     const report = this.#onRenderError
     this.#cancelObservedLayout()
     this.stopAnimation()
-    this.#resizeObserver?.disconnect()
+    const resizeObserver = this.#resizeObserver
+    const slideResizeObserver = this.#slideResizeObserver
     this.#resizeObserver = null
-    this.#slideResizeObserver?.disconnect()
     this.#slideResizeObserver = null
+    resizeObserver?.disconnect()
+    slideResizeObserver?.disconnect()
     this.#onResize = null
     this.#onRenderError = null
     this.#onLayoutError = null

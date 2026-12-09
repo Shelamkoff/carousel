@@ -97,3 +97,89 @@ test('rebuild supersedes pending resize and records its synchronously measured w
   assert.deepEqual(renderer.getSlideElements().map(slide => slide.style.width), ['160px', '160px'])
   renderer.destroy()
 })
+
+test('resize delivery defers physical measurements and settles the latest author size', t => {
+  const { host, renderer } = mount(), previous = []
+  t.after(() => renderer.destroy())
+  renderer.onResize(width => previous.push(width))
+  let delivering = false
+  Object.defineProperty(renderer.getViewport(), 'offsetWidth', {
+    configurable: true,
+    get() {
+      if (delivering) throw new Error('forced layout read during ResizeObserver delivery')
+      return host.offsetWidth
+    },
+  })
+  host.width = 480
+  delivering = true
+  try {
+    observe()
+    host.width = 320
+    observe()
+  } finally { delivering = false }
+  assert.equal(renderer.slideWidth, 640, 'observer delivery changed the committed geometry')
+  assert.deepEqual(previous, [])
+  frame()
+  assert.equal(renderer.slideWidth, 320)
+  assert.deepEqual(renderer.getSlideElements().map(slide => slide.style.width), ['320px', '320px'])
+  assert.deepEqual(previous, [640])
+})
+
+test('a retired viewport observer cannot resize a successor mount', t => {
+  const { host, renderer } = mount(), previous = []
+  t.after(() => renderer.destroy())
+  const retired = [...observers][0].callback
+  renderer.build(host, slides, { slidesPerView: 1, gap: 0 })
+  renderer.onResize(width => previous.push(width))
+  host.width = 320
+  retired([])
+  frame()
+  assert.equal(renderer.slideWidth, 640, 'retired observer changed successor geometry')
+  assert.deepEqual(previous, [])
+  observe()
+  frame()
+  assert.equal(renderer.slideWidth, 320)
+  assert.deepEqual(previous, [640])
+})
+
+test('a retired slide observer cannot resize a rebuilt loop', t => {
+  const host = new Element(); host.width = 640
+  const renderer = new TrackRenderer()
+  t.after(() => renderer.destroy())
+  renderer.build(host, slides, { slidesPerView: 1, gap: 0, loop: true })
+  const retired = [...observers][1].callback
+  renderer.rebuild(slides, { slidesPerView: 1, gap: 0, loop: true })
+  const previous = []
+  renderer.onResize(width => previous.push(width))
+  host.width = 320
+  retired([])
+  frame()
+  assert.equal(renderer.slideWidth, 640, 'retired slide observer changed rebuilt geometry')
+  assert.deepEqual(previous, [])
+  observe()
+  frame()
+  assert.equal(renderer.slideWidth, 320)
+  assert.deepEqual(previous, [640])
+})
+
+test('an already queued canceled frame cannot steal a successor mount resize', t => {
+  const { host, renderer } = mount(), previous = []
+  t.after(() => renderer.destroy())
+  host.width = 480
+  observe()
+  const retired = [...frames.values()][0]
+  host.width = 640
+  renderer.build(host, slides, { slidesPerView: 1, gap: 0 })
+  renderer.onResize(width => previous.push(width))
+  host.width = 320
+  observe()
+  retired()
+  assert.equal(renderer.slideWidth, 640, 'canceled frame applied layout to a later mount')
+  assert.deepEqual(previous, [])
+  host.width = 360
+  observe()
+  frame()
+  assert.equal(renderer.slideWidth, 360)
+  assert.deepEqual(renderer.getSlideElements().map(slide => slide.style.width), ['360px', '360px'])
+  assert.deepEqual(previous, [640], 'only the successor frame may publish its resize')
+})
