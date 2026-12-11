@@ -10,6 +10,7 @@ on:
       - 'styles/**'
       - 'dist/**'
       - 'package.json'
+      - 'package-lock.json'
       - 'scripts/build-package.mjs'
       - '.github/workflows/rector-integration.yml'
   workflow_dispatch:
@@ -52,6 +53,7 @@ jobs:
       - name: Build and pack the exact candidate
         working-directory: carousel
         run: |
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
           npm run build
           git diff --exit-code -- dist
           npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/carousel-pack.json"
@@ -68,27 +70,41 @@ jobs:
       - name: Install Rector's locked dependencies
         working-directory: rector
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Verify the archive and install only the candidate package in this test workspace
+      - name: Verify and install the candidate archive and its dependencies
         working-directory: rector
         run: |
           archive_root=$(mktemp -d "$RUNNER_TEMP/carousel-archive.XXXXXX")
           tar -xzf "$CAROUSEL_ARCHIVE" --strip-components=1 -C "$archive_root"
           node --input-type=module -e '
-            import { readFileSync } from "node:fs"
+            import { cpSync, readFileSync } from "node:fs"
             import { createHash } from "node:crypto"
+            import { createRequire } from "node:module"
+            import { resolve } from "node:path"
             import assert from "node:assert/strict"
             const [archive, directory, report] = process.argv.slice(1)
             const metadata = JSON.parse(readFileSync(report, "utf8"))[0]
-            const candidate = JSON.parse(readFileSync(directory + "/package.json", "utf8"))
+            const candidateManifest = resolve(directory, "package.json")
+            const candidate = JSON.parse(readFileSync(candidateManifest, "utf8"))
             const locked = JSON.parse(readFileSync("package-lock.json", "utf8")).packages["node_modules/@shelamkoff/carousel"]
+            const candidateLock = JSON.parse(readFileSync("../carousel/package-lock.json", "utf8")).packages
             const integrity = "sha512-" + createHash("sha512").update(readFileSync(archive)).digest("base64")
             assert.equal(integrity, metadata.integrity)
             assert.equal(candidate.name, "@shelamkoff/carousel")
             assert.equal(candidate.version, metadata.version)
-            assert.deepEqual(candidate.dependencies ?? {}, locked.dependencies ?? {}, "Resolve new transitive dependencies before testing a changed dependency contract")
-            assert.deepEqual(candidate.optionalDependencies ?? {}, locked.optionalDependencies ?? {})
-            assert.deepEqual(candidate.peerDependencies ?? {}, locked.peerDependencies ?? {})
-            console.log(JSON.stringify({ candidate: candidate.version, registryBaseline: locked.version, integrity }))
+            assert.equal(candidate.version, candidateLock[""].version)
+            for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+              assert.deepEqual(candidate[field] ?? {}, candidateLock[""][field] ?? {}, field + " must match the candidate lockfile")
+            }
+            cpSync("../carousel/node_modules", resolve(directory, "node_modules"), { recursive: true })
+            const eventBus = "node_modules/@shelamkoff/event-bus"
+            const dependencyManifest = createRequire(candidateManifest).resolve("@shelamkoff/event-bus/package.json")
+            assert.equal(dependencyManifest, resolve(directory, eventBus, "package.json"))
+            const dependency = JSON.parse(readFileSync(dependencyManifest, "utf8"))
+            assert.equal(dependency.version, candidateLock[eventBus].version)
+            console.log(JSON.stringify({
+              candidate: candidate.version, registryBaseline: locked.version, integrity,
+              eventBusVersion: dependency.version, eventBusIntegrity: candidateLock[eventBus].integrity,
+            }))
           ' "$CAROUSEL_ARCHIVE" "$archive_root" "$RUNNER_TEMP/carousel-pack.json"
           rm -rf node_modules/@shelamkoff/carousel
           mv "$archive_root" node_modules/@shelamkoff/carousel

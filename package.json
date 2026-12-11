@@ -1,6 +1,6 @@
 {
   "name": "@shelamkoff/carousel",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Framework-agnostic JavaScript carousel and slider with responsive layouts, loop mode, touch gestures, animations, accessibility, and composable plugins",
   "type": "module",
   "sideEffects": [
@@ -35,7 +35,7 @@
     "prepare": "npm run build"
   },
   "dependencies": {
-    "@shelamkoff/event-bus": "^1.0.0"
+    "@shelamkoff/event-bus": "^2.0.0"
   },
   "keywords": [
     "javascript",
