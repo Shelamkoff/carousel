@@ -41,6 +41,10 @@ test('auto-height responds to the demo controls and lazy content grows on naviga
   const initial = await height()
   await page.getByRole('button', { name: 'Narrow the carousel', exact: true }).click()
   await expect.poll(height).toBeLessThan(initial - 40)
+  // The first decrease can happen midway through the width transition.
+  await page.locator('#demo-height').evaluate(async host => {
+    await Promise.all(host.getAnimations().map(animation => animation.finished))
+  })
   const narrow = await height()
   await page.getByRole('button', { name: 'Expand the caption', exact: true }).click()
   await expect.poll(height).toBeGreaterThan(narrow + 10)
