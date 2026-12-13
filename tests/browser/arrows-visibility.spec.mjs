@@ -28,7 +28,7 @@ async function openFixture(page, theme = '') {
         ${theme}
       </style>
       <link rel="stylesheet" href="/styles/carousel.css">
-      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
       </head><body><button id="before">Before gallery</button><div id="fixtures"></div><button id="after">After gallery</button></body></html>`,
   }))
   await page.goto('/__arrows_visibility__')

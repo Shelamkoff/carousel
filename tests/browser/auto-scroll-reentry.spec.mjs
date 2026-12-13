@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
     body: `<!doctype html><html><head>
       <link rel="stylesheet" href="/styles/carousel.css">
       <style>#host{width:600px}article{height:160px}</style>
-      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
       </head><body><div id="host"></div></body></html>`,
   }))
   await page.goto('/__scroll_reentry__')

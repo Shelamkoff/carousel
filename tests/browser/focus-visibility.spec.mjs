@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test'
 const fixture = `<!doctype html><html><head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="/styles/carousel.css">
-  <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+  <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
   <style>
     body { margin: 32px; }
     #gallery { width: 360px; margin: 16px 0; }

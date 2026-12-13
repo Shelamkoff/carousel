@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
     body: `<!doctype html><html><head>
       <style>body{margin:0;padding:24px}#controls-host{width:540px;max-width:100%}#controls-host article{height:180px;padding:24px;box-sizing:border-box;background:#def}#outside-control{margin-top:32px}</style>
       <link rel="stylesheet" href="/styles/carousel.css">
-      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
     </head><body><div id="controls-host"></div><button id="outside-control">Outside carousel</button></body></html>`,
   }))
   await page.goto('/__autoplay_controls__')

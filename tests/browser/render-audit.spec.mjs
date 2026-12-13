@@ -5,7 +5,7 @@ test.beforeEach(async ({ page }) => {
     contentType: 'text/html',
     body: `<!doctype html><html><head>
       <link rel="stylesheet" href="/styles/carousel.css">
-      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
       </head><body></body></html>`,
   }))
   await page.goto('/__render_audit__')

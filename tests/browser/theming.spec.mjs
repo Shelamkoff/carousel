@@ -21,7 +21,7 @@ async function openFixture(page, theme = '') {
     body: `<!doctype html><html><head>
       <style>body{margin:16px}.theming-host{width:100%;max-width:600px;margin-bottom:24px}${theme}</style>
       <link rel="stylesheet" href="/styles/carousel.css">
-      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
       </head><body></body></html>`,
   }))
   await page.goto('/__theming__')

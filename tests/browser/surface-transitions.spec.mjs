@@ -13,7 +13,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/__surface_transitions__', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
     <link rel="stylesheet" href="/styles/carousel.css">
     <style>#surface-host{width:400px}#surface-host article{height:180px}</style>
-    <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+    <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
     <form id="surface-host"></form>` }))
   await page.goto('/__surface_transitions__')
 })

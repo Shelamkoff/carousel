@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/__continuous__', route => route.fulfill({ contentType: 'text/html', body: `
     <!doctype html><html><head><link rel="stylesheet" href="/styles/carousel.css">
     <style>body{margin:0;padding:20px}#host{width:600px}article{height:140px;box-sizing:border-box;padding:20px;background:#def}</style>
-    <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+    <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
     </head><body><div id="host"></div><button id="outside">Outside</button></body></html>` }))
   await page.goto('/__continuous__')
   await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))

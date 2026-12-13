@@ -5,7 +5,7 @@ async function mount(page, options = {}, count = 5) {
     contentType: 'text/html',
     body: `<!doctype html><html><head>
       <link rel="stylesheet" href="/styles/carousel.css">
-      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/node_modules/@shelamkoff/event-bus/dist/index.js"}}</script>
+      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
       </head><body><div id="host" style="width:700px"></div></body></html>`,
   }))
   await page.goto('/__expand__')
