@@ -32,6 +32,8 @@ import '@shelamkoff/carousel/styles.css'
 
 `carouselStylesUrl` is also exported when the host needs to create its own `<link>` element.
 
+In development, Vite resolves the CSS asset with `?url` even when dependencies are prebundled. For bundlers without `?url` support, use the standard ESM entry and import `@shelamkoff/carousel/styles.css` directly.
+
 ## Quick start
 
 ```html
@@ -632,7 +634,7 @@ Reordering and reconciliation retain the selected identity when possible. Removi
 | `render:reset` | Optional `{ indices: readonly number[] }` for retained point updates; no payload for a full rebuild. |
 | `geometry:error` / `layout:error` / `effect:error` | `{ name, error }`; failed physical measurement, visual layout or content effect. |
 | `slide:beforeChange` | `{ fromIndex, toIndex }` |
-| `slide:change` | `{ index, prevIndex, slide }` |
+| `slide:change` | `{ index, prevIndex, slide }`. `slide` includes any metadata and thumbnail updates made in `transition:end` handlers. |
 | `transition:start` | `{ fromIndex, toIndex }` |
 | `transition:end` | `{ index }` |
 | `motion:idle` | `{ index, position, reason: 'complete' \| 'cancel' }`; settled navigation, snapback, continuous-scroll boundary or cancellation. |

@@ -32,6 +32,8 @@ import '@shelamkoff/carousel/styles.css'
 
 Экспорт `carouselStylesUrl` позволяет приложению самостоятельно создать элемент `<link>`.
 
+В режиме разработки Vite получает адрес CSS через `?url`, в том числе при предварительной сборке зависимостей. Если ваш сборщик не поддерживает `?url`, используйте обычный импорт `@shelamkoff/carousel/styles.css` и стандартную точку входа ESM.
+
 ## Быстрый старт
 
 ```html
@@ -632,7 +634,7 @@ carousel.refresh(carousel.getIndex())                        // сбрасыва
 | `render:reset` | Необязательный `{ indices: readonly number[] }` для точечных изменений сохранённых слайдов; без данных при полном перестроении. |
 | `geometry:error` / `layout:error` / `effect:error` | `{ name, error }`; ошибка физического измерения, визуальной раскладки или эффекта содержимого. |
 | `slide:beforeChange` | `{ fromIndex, toIndex }` |
-| `slide:change` | `{ index, prevIndex, slide }` |
+| `slide:change` | `{ index, prevIndex, slide }`. `slide` учитывает изменения метаданных и миниатюры, внесённые в обработчиках `transition:end`. |
 | `transition:start` | `{ fromIndex, toIndex }` |
 | `transition:end` | `{ index }` |
 | `motion:idle` | `{ index, position, reason: 'complete' \| 'cancel' }`; завершение навигации, возврат после жеста, достижение края при непрерывной прокрутке или отмена движения. |

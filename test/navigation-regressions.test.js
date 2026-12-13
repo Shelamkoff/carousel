@@ -626,6 +626,26 @@ test('slide changes are not emitted with obsolete indexes after transition:end m
   carousel.destroy()
 })
 
+test('slide:change includes metadata and thumbnail updates made in transition:end', () => {
+  for (const transitionDuration of [0, 100]) {
+    const { carousel } = mount(100, 3, { transitionDuration })
+    const changes = []
+    carousel.on('transition:end', ({ index }) => {
+      carousel.updateSlide(index, { meta: { title: 'Updated' }, thumb: 'updated.jpg' })
+    })
+    carousel.on('slide:change', ({ index, slide }) => {
+      changes.push([index, slide.meta?.title, slide.thumb])
+    })
+    try {
+      carousel.next()
+      if (transitionDuration) frame(transitionDuration)
+      assert.deepEqual(changes, [[1, 'Updated', 'updated.jpg']])
+    } finally {
+      carousel.destroy()
+    }
+  }
+})
+
 test('nested plugin installation cannot overwrite an in-progress registration', () => {
   const { carousel } = mount(100, 2, { transitionDuration: 0 })
   let nestedInstalled = 0

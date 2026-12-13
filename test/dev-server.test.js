@@ -41,8 +41,16 @@ test('demo server rejects missing, private and escaping paths without stopping',
   })
   const target = join(outside, 'outside.txt')
   await writeFile(target, 'outside the demo root')
-  await symlink(target, link)
-  const escaped = await fetch(`${origin}/server-fixture-${process.pid}.txt`)
+  let path = `/server-fixture-${process.pid}.txt`
+  try {
+    await symlink(target, link)
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error
+    // A directory junction needs no Windows file-symlink privilege.
+    await symlink(outside, link, 'junction')
+    path += '/outside.txt'
+  }
+  const escaped = await fetch(origin + path)
   assert.equal(escaped.status, 404)
   await escaped.text()
 

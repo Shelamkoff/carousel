@@ -108,6 +108,82 @@ test('plugins follow keyboard, pointer and lazy rendering events in the owning i
   expect(errors).toEqual([])
 })
 
+for (const mode of ['open', 'closed']) {
+  test(`document keyboard scope follows focus in Shadow DOM (${mode})`, async ({ page }) => {
+    await page.goto('/tests/browser/lifecycle.html')
+    await expect(page.locator('body')).toHaveAttribute('data-status', 'pass')
+    await page.evaluate(async mode => {
+      const { Carousel, createKeyboard } = await import('/src/index.js')
+      const component = document.body.appendChild(document.createElement('div'))
+      const shadow = component.attachShadow({ mode })
+      const outside = shadow.appendChild(document.createElement('button'))
+      outside.id = 'outside-carousel'
+      const host = shadow.appendChild(document.createElement('section'))
+      host.style.width = '500px'
+      const controls = document.createElement('div')
+      controls.appendChild(document.createElement('input')).id = 'slide-editor'
+      controls.appendChild(document.createElement('button')).id = 'slide-control'
+      window.__shadowCarousel = new Carousel(host, [
+        { content: () => controls },
+        { content: 'Next' },
+      ], { transitionDuration: 0, plugins: [createKeyboard({ scope: 'document' })] })
+      window.__focusShadowControl = id => {
+        shadow.getElementById(id).focus()
+        return shadow.activeElement?.id
+      }
+    }, mode)
+
+    for (const [id, expectedIndex] of [['outside-carousel', 0], ['slide-editor', 0], ['slide-control', 1]]) {
+      expect(await page.evaluate(id => window.__focusShadowControl(id), id)).toBe(id)
+      await page.keyboard.press('ArrowRight')
+      expect(await page.evaluate(() => window.__shadowCarousel.getIndex())).toBe(expectedIndex)
+    }
+    await page.evaluate(() => window.__shadowCarousel.destroy())
+  })
+}
+
+for (const placement of ['inside', 'outside']) {
+  test(`document keyboard preserves the input caret with a shadow host ${placement} the carousel`, async ({ page }) => {
+    await page.goto('/tests/browser/lifecycle.html')
+    await expect(page.locator('body')).toHaveAttribute('data-status', 'pass')
+    await page.evaluate(async placement => {
+      const { Carousel, createKeyboard } = await import('/src/index.js')
+      const component = document.body.appendChild(document.createElement('div'))
+      const outer = component.attachShadow({ mode: 'closed' })
+      const nested = document.createElement('div')
+      const inner = nested.attachShadow({ mode: 'open' })
+      const host = document.createElement('section')
+      host.style.width = '500px'
+      const controls = document.createElement('div')
+      if (placement === 'inside') {
+        outer.appendChild(host)
+        inner.appendChild(controls)
+      } else {
+        outer.appendChild(nested)
+        inner.appendChild(host)
+      }
+      const input = controls.appendChild(document.createElement('input'))
+      input.value = 'abcd'
+      const button = controls.appendChild(document.createElement('button'))
+      const carousel = new Carousel(host, [
+        { content: () => placement === 'inside' ? nested : controls },
+        { content: 'Next' },
+      ], { transitionDuration: 0, plugins: [createKeyboard({ scope: 'document' })] })
+      input.focus()
+      input.setSelectionRange(1, 1)
+      window.__shadowControls = { input, button, carousel }
+    }, placement)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.insertText('X')
+    expect(await page.evaluate(() => window.__shadowControls.input.value)).toBe('abXcd')
+    expect(await page.evaluate(() => window.__shadowControls.carousel.getIndex())).toBe(0)
+    await page.evaluate(() => window.__shadowControls.button.focus())
+    await page.keyboard.press('ArrowRight')
+    expect(await page.evaluate(() => window.__shadowControls.carousel.getIndex())).toBe(1)
+    await page.evaluate(() => window.__shadowControls.carousel.destroy())
+  })
+}
+
 for (const kind of ['input', 'textarea', 'contenteditable']) {
   test(`keyboard preserves the caret inside a shadow ${kind} and still navigates from other controls`, async ({ page }) => {
     const errors = []

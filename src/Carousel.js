@@ -564,12 +564,13 @@ export class Carousel {
     this.#renderDirection = 0
     this.#transitionProgress = null
     const previous = this.#prevIndex
-    const slide = this.#slideManager.getSlide(idx)
     this.#dispatchEvents(() => {
       this.#events.emit('transition:end', { index: idx })
       // A transition:end subscriber may synchronously mutate the slide list
       // or reconfigure the layout. Suppress the obsolete change notification.
       if (this.#destroyed || this.#navigationEpoch !== epoch) return
+      // Metadata and thumbnail updates keep the transition valid.
+      const slide = this.#slideManager.getSlide(idx)
       this.#events.emit('slide:change', { index: idx, prevIndex: previous, slide })
     })
     // Zero-duration decorative transitions and failed factories can complete

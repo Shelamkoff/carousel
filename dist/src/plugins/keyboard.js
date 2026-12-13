@@ -27,10 +27,27 @@ export function createKeyboard(options = {}) {
       handler = /** @param {KeyboardEvent} e */ (e) => {
         // Let nested widgets and browser/application shortcuts own their keys.
         if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
-        // Shadow DOM retargets events to the component host. Inspect the
-        // visible path so nested editors retain their native cursor keys.
         const root = context.getRoot()
-        const path = e.composedPath?.() ?? []
+        let path = e.composedPath?.() ?? []
+        if (scope === 'document') {
+          const tree = root?.getRootNode?.()
+          const focused = tree?.activeElement ?? ownerDocument.activeElement
+          if (focused && focused !== ownerDocument.body && root) {
+            if (!root.contains(focused)) return
+            // A closed ancestor can hide the entire carousel from the
+            // document's event path, including any nested open shadow roots.
+            if (tree?.host && !path.includes(root)) {
+              let origin = focused
+              while (origin.shadowRoot?.activeElement) origin = origin.shadowRoot.activeElement
+              path = []
+              for (let node = origin; node; node = node.parentElement ?? node.getRootNode()?.host) {
+                path.push(node)
+                if (node === root) break
+              }
+            }
+          }
+        }
+
         for (const node of path.length ? path : [e.target]) {
           const element = /** @type {HTMLElement} */ (node)
           const tag = element?.tagName
@@ -39,12 +56,6 @@ export function createKeyboard(options = {}) {
           // A nested carousel owns its keys even when its orthogonal axis
           // leaves a particular arrow key available for native page scrolling.
           if (element?.classList?.contains?.('carousel')) return
-        }
-
-        // Document scope: only respond if focus is inside this carousel (or body/document)
-        if (scope === 'document') {
-          const focused = ownerDocument.activeElement
-          if (focused && focused !== ownerDocument.body && root && !root.contains(focused)) return
         }
 
         const vertical = context.options?.orientation === 'vertical'
