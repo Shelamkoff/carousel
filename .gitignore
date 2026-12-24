@@ -1,5 +1,9 @@
 node_modules/
-dist/
+# The two tracked dist entry points re-export this module.
+/dist/*
+!/dist/src/
+/dist/src/*
+!/dist/src/exports.js
 *.tgz
 .npm-cache/
 test-results/

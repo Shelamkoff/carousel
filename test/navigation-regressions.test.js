@@ -2664,3 +2664,76 @@ test('fade retains physical slide sizes and hides short-loop replicas until clea
     assert.equal(carousel.getIndex(), 1)
   } finally { carousel.destroy() }
 })
+
+test('focus effect restores authored styles on removed content and when uninstalled', async () => {
+  const { createFocusEffect } = await import('../src/index.js')
+  assert.throws(() => createFocusEffect({ opacity: 1.1 }), RangeError)
+  assert.throws(() => createFocusEffect({ selector: '  ' }), TypeError)
+  const { carousel, track } = mount(300, 3, { transitionDuration: 0 })
+  const effect = createFocusEffect({ scale: .8, opacity: .5, offset: 16 })
+  try {
+    const targets = track.children.map(slide => slide.appendChild(new Element('div')))
+    const [first, second, third] = targets
+    first.style.setProperty('opacity', '0.25')
+    third.style.setProperty('translate', '5px 5px')
+    carousel.use(effect)
+    assert.equal(first.style.scale, '1')
+    assert.equal(second.style.scale, '0.8')
+    assert.equal(second.style.opacity, '0.5')
+    assert.equal(second.style.translate, '0 16px')
+    third.remove()
+    carousel.next()
+    assert.equal(first.style.opacity, '0.5')
+    assert.equal(second.style.opacity, '1')
+    assert.equal(third.style.translate, '5px 5px')
+    second.style.setProperty('scale', '1.2')
+    assert.ok(carousel.unuse(effect.name))
+    assert.equal(first.style.opacity, '0.25')
+    assert.equal(second.style.scale, '1.2')
+    assert.equal(second.style.getPropertyValue('translate'), '')
+  } finally { carousel.destroy() }
+})
+
+test('surface navigation uses inert snapshots and restores live content on finish and cancellation', async () => {
+  const { createSurfaceCrossfade, createSurfacePageTurn } = await import('../src/index.js')
+  const { carousel, viewport, track } = mount(300, 3, {
+    transitionDuration: 100, transition: createSurfaceCrossfade({ commitAt: .5 }),
+  })
+  const errors = []
+  carousel.on('transition:error', error => errors.push(error))
+  viewport.ownerDocument = document
+  try {
+    const source = track.children[0]
+    const button = source.appendChild(new Element('button'))
+    track.style.setProperty('opacity', '0.75')
+    carousel.next()
+    assert.deepEqual(errors, [])
+    const overlay = viewport.children.find(node => node !== track)
+    assert.equal(overlay.inert, true)
+    assert.equal(overlay.getAttribute('aria-hidden'), 'true')
+    assert.equal(track.style.opacity, '0')
+    const [from, to] = overlay.children
+    assert.notEqual(from, source)
+    assert.notEqual(from.firstChild, button)
+    assert.equal(from.inert && to.inert, true)
+    frame(50)
+    assert.equal(from.style.opacity, '0.5')
+    assert.equal(to.style.opacity, '0.5')
+    frame(50)
+    assert.equal(overlay.parentNode, null)
+    assert.equal(button.parentNode, source)
+    assert.equal(track.style.opacity, '0.75')
+    assert.equal(track.style.getPropertyValue('pointer-events'), '')
+    carousel.update({ transition: createSurfacePageTurn({ perspective: 700 }) })
+    carousel.prev()
+    const turn = viewport.children.find(node => node !== track)
+    assert.equal(turn.style.perspective, '700px')
+    frame(50)
+    assert.equal(turn.firstChild.style.transform, 'rotateY(45deg)')
+    track.style.setProperty('opacity', '0.4')
+    carousel.destroy()
+    assert.equal(turn.parentNode, null)
+    assert.equal(track.style.opacity, '0.4')
+    assert.deepEqual(errors, [])
+  } finally { carousel.destroy() }
+})

@@ -108,6 +108,47 @@ test('plugins follow keyboard, pointer and lazy rendering events in the owning i
   expect(errors).toEqual([])
 })
 
+for (const scope of ['container', 'document']) {
+  test('keyboard leaves native media controls their navigation keys in ' + scope, async ({ page }) => {
+    await page.goto('/tests/browser/lifecycle.html')
+    await expect(page.locator('body')).toHaveAttribute('data-status', 'pass')
+    const result = await page.evaluate(async scope => {
+      const { Carousel, createKeyboard } = await import('/src/index.js')
+      const host = document.body.appendChild(document.createElement('section'))
+      host.style.width = '500px'
+      const content = document.createElement('div')
+      const players = ['video', 'audio'].map(tag => {
+        const player = content.appendChild(document.createElement(tag))
+        player.controls = true
+        player.tabIndex = 0
+        return player
+      })
+      const carousel = new Carousel(host, [{ content: () => content }, { content: 'Next' }], {
+        transitionDuration: 0, plugins: [createKeyboard({ scope })],
+      })
+      const press = (target, key) => target.dispatchEvent(new KeyboardEvent('keydown', {
+        key, bubbles: true, cancelable: true, composed: true,
+      }))
+      try {
+        const intercepted = []
+        for (const player of players) {
+          player.focus()
+          for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
+            if (!press(player, key)) intercepted.push(player.tagName + ':' + key)
+          }
+        }
+        const before = carousel.getIndex()
+        const root = host.querySelector('.carousel')
+        root.tabIndex = 0
+        root.focus()
+        const handled = !press(root, 'ArrowRight')
+        return { intercepted, before, handled, after: carousel.getIndex() }
+      } finally { carousel.destroy() }
+    }, scope)
+    expect(result).toEqual({ intercepted: [], before: 0, handled: true, after: 1 })
+  })
+}
+
 for (const mode of ['open', 'closed']) {
   test(`document keyboard scope follows focus in Shadow DOM (${mode})`, async ({ page }) => {
     await page.goto('/tests/browser/lifecycle.html')

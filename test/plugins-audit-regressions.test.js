@@ -473,7 +473,7 @@ test('keyboard navigation respects consumed events and modifier shortcuts', () =
   const plugin = createKeyboard()
   plugin.install(navigationContext(root, { next() { navigations++ } }))
   try {
-    for (const options of [{ defaultPrevented: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }]) {
+    for (const options of [{ defaultPrevented: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }, { keyCode: 229 }]) {
       root.dispatch({ type: 'keydown', key: 'ArrowRight', preventDefault() {}, ...options })
     }
     assert.equal(navigations, 0)

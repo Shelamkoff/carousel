@@ -26,7 +26,7 @@ export function createKeyboard(options = {}) {
 
       handler = /** @param {KeyboardEvent} e */ (e) => {
         // Let nested widgets and browser/application shortcuts own their keys.
-        if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
+        if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229) return
         const root = context.getRoot()
         let path = e.composedPath?.() ?? []
         if (scope === 'document') {
@@ -52,6 +52,7 @@ export function createKeyboard(options = {}) {
           const element = /** @type {HTMLElement} */ (node)
           const tag = element?.tagName
           if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element?.isContentEditable) return
+          if ((tag === 'VIDEO' || tag === 'AUDIO') && /** @type {HTMLMediaElement} */ (element).controls) return
           if (node === root) break
           // A nested carousel owns its keys even when its orthogonal axis
           // leaves a particular arrow key available for native page scrolling.
