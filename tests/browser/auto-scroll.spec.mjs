@@ -5,14 +5,15 @@ test.beforeEach(async ({ page }) => {
   const failures = []
   errors.set(page, failures)
   page.on('pageerror', error => failures.push(error.message))
-  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  // Freeze the clock before navigation so loading the fixture cannot pass the target.
+  await page.clock.install({ time: new Date('2025-12-31T23:59:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.route('**/__continuous__', route => route.fulfill({ contentType: 'text/html', body: `
     <!doctype html><html><head><link rel="stylesheet" href="/styles/carousel.css">
     <style>body{margin:0;padding:20px}#host{width:600px}article{height:140px;box-sizing:border-box;padding:20px;background:#def}</style>
     <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
     </head><body><div id="host"></div><button id="outside">Outside</button></body></html>` }))
   await page.goto('/__continuous__')
-  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
 })
 test.afterEach(async ({ page }) => {
   await page.evaluate(() => window.fixture?.carousel.destroy())
