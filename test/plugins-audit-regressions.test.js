@@ -762,3 +762,37 @@ test('synchronous observation stops iterating if the first lazy slide destroys i
   plugin.install(context)
   assert.deepEqual(observed, [slides[0]])
 })
+
+test('only losing the active viewport capture interrupts a swipe', () => {
+  const eventWindow = element()
+  const viewport = element()
+  viewport.ownerDocument = { defaultView: eventWindow }
+  viewport.setPointerCapture = () => {}
+  viewport.releasePointerCapture = () => {}
+  const plugin = createSwipe()
+  const moves = []
+  const context = navigationContext(viewport, {
+    stopAnimation() {},
+    setPositionDrag(position) { moves.push(position) },
+    snapBack(index) { moves.push(['snap', index]) },
+    goToAfterDrag(index) { moves.push(['go', index]) },
+  })
+  const drag = () => {
+    viewport.dispatch({ type: 'pointerdown', pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientX: 100, clientY: 0 })
+    eventWindow.dispatch({ type: 'pointermove', pointerId: 7, clientX: 40, clientY: 0, preventDefault() {} })
+  }
+  const up = () => eventWindow.dispatch({ type: 'pointerup', pointerId: 7, clientX: 40, clientY: 0 })
+  try {
+    plugin.install(context)
+    drag()
+    viewport.dispatch({ type: 'lostpointercapture', pointerId: 4 })
+    viewport.dispatch({ type: 'lostpointercapture', pointerId: 7, target: element() })
+    assert.deepEqual(moves, [60])
+    viewport.dispatch({ type: 'lostpointercapture', pointerId: 7 })
+    up()
+    assert.deepEqual(moves, [60, ['snap', 0]])
+    drag()
+    up()
+    assert.deepEqual(moves, [60, ['snap', 0], 60, ['go', 1]])
+  } finally { plugin.destroy() }
+})

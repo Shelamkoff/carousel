@@ -235,6 +235,10 @@ export function createSwipe(options = {}) {
 
       // pointerdown on viewport, move/up on WINDOW (captures fast drags outside viewport)
       viewport.addEventListener('pointerdown', onDown, { signal })
+      viewport.addEventListener('lostpointercapture', event => {
+        // Descendants can lose implicit capture when the viewport takes over.
+        if (event.target === viewport && event.pointerId === cachedPointerId) interrupt()
+      }, { signal })
       eventWindow.addEventListener('pointermove', onMove, { signal })
       eventWindow.addEventListener('pointerup', onUp, { signal, capture: true })
       eventWindow.addEventListener('pointercancel', onCancel, { signal, capture: true })
