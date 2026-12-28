@@ -137,19 +137,20 @@ test('nested ARIA editors keep arrow navigation and swipe gestures', async ({ pa
     })
     try {
       const handled = []
-      for (const role of ['textbox', 'searchbox', 'combobox', 'listbox']) {
+      const pointer = (type, x) => new PointerEvent(type, {
+        pointerId: 7, isPrimary: true, pointerType: 'touch', clientX: x, bubbles: true, cancelable: true,
+      })
+      for (const role of ['textbox', 'searchbox', 'combobox', 'listbox', 'searchbox textbox']) {
         widget.setAttribute('role', role)
         field.focus()
         if (!field.dispatchEvent(new KeyboardEvent('keydown', {
           key: 'Home', bubbles: true, cancelable: true,
         }))) handled.push(role)
+        field.dispatchEvent(pointer('pointerdown', 320))
+        window.dispatchEvent(pointer('pointermove', 60))
+        window.dispatchEvent(pointer('pointerup', 60))
+        if (carousel.getIndex() !== 0) handled.push('swipe ' + role)
       }
-      const pointer = (type, x) => new PointerEvent(type, {
-        pointerId: 7, isPrimary: true, pointerType: 'touch', clientX: x, bubbles: true, cancelable: true,
-      })
-      field.dispatchEvent(pointer('pointerdown', 320))
-      window.dispatchEvent(pointer('pointermove', 60))
-      window.dispatchEvent(pointer('pointerup', 60))
       return { handled, index: carousel.getIndex() }
     } finally { carousel.destroy(); host.remove() }
   })

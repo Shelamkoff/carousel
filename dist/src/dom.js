@@ -20,9 +20,8 @@ export function isValueControl(element) {
   const tag = element?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element?.isContentEditable) return true
   if ((tag === 'VIDEO' || tag === 'AUDIO') && element.controls) return true
-  const role = element?.getAttribute?.('role')?.trim().toLowerCase()
-  return role === 'slider' || role === 'spinbutton' || role === 'textbox'
-    || role === 'searchbox' || role === 'combobox' || role === 'listbox'
+  const roles = element?.getAttribute?.('role')
+  return typeof roles === 'string' && /(?:^|\s)(?:slider|spinbutton|textbox|searchbox|combobox|listbox)(?:\s|$)/i.test(roles)
 }
 
 const formControls = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'FIELDSET', 'OPTION', 'OPTGROUP'])
