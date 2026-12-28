@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Carousel } from '../src/Carousel.js'
+import { createAutoScroll } from '../src/plugins/autoScroll.js'
 
 class Element {
   constructor(tag = 'div') {
@@ -367,4 +368,42 @@ test('continuous scrolling pauses on hover, resumes once and stops at both finit
   carousel.destroy()
   frame(500)
   assert.equal(scroll.isActive(), false)
+})
+
+test('breakpoints follow legacy MediaQueryList changes and detach on destroy', t => {
+  const matchMedia = window.matchMedia
+  t.after(() => { window.matchMedia = matchMedia })
+  const listeners = new Set()
+  const query = {
+    matches: false,
+    addListener(listener) { listeners.add(listener) },
+    removeListener(listener) { listeners.delete(listener) },
+  }
+  window.matchMedia = media => media === '(min-width: 300px)' ? query : matchMedia(media)
+  const { carousel } = createCarousel(t, { breakpoints: { 300: { gap: 10 } } })
+  query.matches = true
+  for (const listener of listeners) listener(query)
+  assert.equal(carousel.getNavigationGeometry().step, 410)
+  carousel.destroy()
+  assert.equal(listeners.size, 0)
+})
+
+test('auto scroll responds to legacy reduced motion changes until uninstall', t => {
+  const matchMedia = window.matchMedia
+  t.after(() => { window.matchMedia = matchMedia })
+  const listeners = new Set()
+  const query = {
+    matches: false,
+    addListener(listener) { listeners.add(listener) },
+    removeListener(listener) { listeners.delete(listener) },
+  }
+  window.matchMedia = media => media.includes('prefers-reduced-motion') ? query : matchMedia(media)
+  const scroll = createAutoScroll()
+  const { carousel } = createCarousel(t, { loop: true, plugins: [scroll] })
+  query.matches = true
+  for (const listener of listeners) listener(query)
+  assert.equal(scroll.getState().reducedMotion, true)
+  assert.equal(scroll.getState().running, false)
+  carousel.unuse(scroll.name)
+  assert.equal(listeners.size, 0)
 })

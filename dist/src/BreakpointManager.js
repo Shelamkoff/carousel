@@ -1,3 +1,5 @@
+import { listenMediaQuery } from './dom.js'
+
 /**
  * Manages responsive configuration overrides using window.matchMedia.
  * Single Responsibility: breakpoint detection and options merging.
@@ -12,7 +14,7 @@ export class BreakpointManager {
   /** @type {[number, Partial<import('./types').CarouselOptions>][]} — sorted ascending */
   #breakpoints
 
-  /** @type {{ mql: MediaQueryList, handler: () => void }[]} */
+  /** @type {{ mql: MediaQueryList, remove: () => void }[]} */
   #queries = []
 
   /** @type {(() => void) | null} */
@@ -43,11 +45,10 @@ export class BreakpointManager {
       for (const [minWidth] of sorted) {
         const mql = this.#view.matchMedia(`(min-width: ${minWidth}px)`)
         const handler = () => this.#onChange?.()
-        queries.push({ mql, handler })
-        mql.addEventListener('change', handler)
+        queries.push({ mql, remove: listenMediaQuery(mql, handler) })
       }
     } catch (error) {
-      for (const { mql, handler } of queries) mql.removeEventListener?.('change', handler)
+      for (const { remove } of queries) remove()
       throw error
     }
 
@@ -58,9 +59,7 @@ export class BreakpointManager {
   }
 
   #clearQueries() {
-    for (const { mql, handler } of this.#queries) {
-      mql.removeEventListener('change', handler)
-    }
+    for (const { remove } of this.#queries) remove()
     this.#queries = []
   }
 

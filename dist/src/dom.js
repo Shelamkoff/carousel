@@ -58,3 +58,19 @@ export function moveElement(parent, node, before = null) {
     focused.setSelectionRange(selection.start, selection.end, selection.direction)
   }
 }
+
+/** Older WebKit MediaQueryList instances predate EventTarget. */
+export function listenMediaQuery(query, handler) {
+  const legacy = typeof query.addEventListener !== 'function'
+  const remove = legacy
+    ? () => query.removeListener?.(handler)
+    : () => query.removeEventListener?.('change', handler)
+  try {
+    if (legacy) query.addListener(handler)
+    else query.addEventListener('change', handler)
+  } catch (error) {
+    remove()
+    throw error
+  }
+  return remove
+}

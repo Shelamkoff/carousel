@@ -1,3 +1,5 @@
+import { listenMediaQuery } from '../dom.js'
+
 function validateMotion(speed, direction) {
   if (!Number.isFinite(speed) || speed <= 0) {
     throw new RangeError('Carousel autoscroll speed must be positive and finite')
@@ -164,10 +166,12 @@ export function createAutoScroll(options = {}) {
         if (hidden) pointers.clear()
         reconcile()
       })
-      if (respectReducedMotion) listen(preference, 'change', () => {
-        reducedMotion = preference.matches
-        reconcile()
-      })
+      if (respectReducedMotion && (preference?.addEventListener || preference?.addListener)) {
+        removers.push(listenMediaQuery(preference, () => {
+          reducedMotion = preference.matches
+          reconcile()
+        }))
+      }
       listen(viewport, 'pointerdown', event => {
         if (event.button !== undefined && event.button !== 0) return
         pointers.add(event.pointerId)
