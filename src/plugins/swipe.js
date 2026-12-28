@@ -219,10 +219,13 @@ export function createSwipe(options = {}) {
         context.goToAfterDrag(targetIdx, startIndex, pageScroll ? direction : undefined, startPosition)
       }
 
-      onCancel = e => {
-        if (!dragging || e.pointerId !== cachedPointerId) return
+      const interrupt = () => {
+        if (!dragging) return
         cancelDrag()
         context.snapBack(startIndex)
+      }
+      onCancel = e => {
+        if (e.pointerId === cachedPointerId) interrupt()
       }
 
       // AbortController: all listeners cleaned up on signal abort (destroy or DOM removal)
@@ -235,6 +238,12 @@ export function createSwipe(options = {}) {
       eventWindow.addEventListener('pointermove', onMove, { signal })
       eventWindow.addEventListener('pointerup', onUp, { signal })
       eventWindow.addEventListener('pointercancel', onCancel, { signal })
+      // A window or tab switch can prevent pointerup from reaching this page.
+      eventWindow.addEventListener('blur', interrupt, { signal })
+      const ownerDocument = viewport.ownerDocument
+      ownerDocument?.addEventListener?.('visibilitychange', () => {
+        if (ownerDocument.hidden) interrupt()
+      }, { signal })
 
       previousTouchAction = viewport.style.touchAction
       const updateTouchAction = () => {

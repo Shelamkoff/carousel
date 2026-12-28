@@ -607,3 +607,28 @@ test('optional undefined labels preserve defaults and previous translations', t 
   env.byClass('carousel__play-pause').click()
   assert.equal(env.byClass('carousel__play-pause').getAttribute('aria-label'), 'Play autoplay')
 })
+
+test('losing a pointer on blur or tab switch does not leave autoplay suspended', async t => {
+  for (const reason of ['blur', 'hidden']) {
+    const env = environment(t)
+    const autoplay = env.install(createAutoplay({ interval: 1000, pauseOnInteraction: false }))
+    env.advance(250)
+    env.viewport.dispatch('pointerdown', { pointerId: 1 })
+    if (reason === 'hidden') {
+      env.document.hidden = true
+      env.document.dispatch('visibilitychange')
+      env.advance(2000)
+      assert.equal(env.nextCalls, 0)
+      env.document.hidden = false
+      env.document.dispatch('visibilitychange')
+    } else {
+      env.view.dispatch('blur')
+    }
+    await Promise.resolve()
+    assert.equal(autoplay.getState().running, true, reason)
+    env.advance(749)
+    assert.equal(env.nextCalls, 0)
+    env.advance(1)
+    assert.equal(env.nextCalls, 1)
+  }
+})

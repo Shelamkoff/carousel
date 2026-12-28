@@ -53,12 +53,19 @@ const readState = page => page.evaluate(() => ({
 
 for (const order of ['no-swipe', 'autoplay-first', 'swipe-first']) {
   test(`pointer release does not count transition or snapback time with ${order}`, async ({ page }) => {
+    // Playwright's clock delivers animation frames at multiples of 16 ms.
+    // Align the end of the snapback before mounting so the 610 ms check
+    // always includes its last frame, regardless of navigation timing.
+    const releaseAt = 1050
+    const duration = 600
+    const start = await page.evaluate(() => performance.now())
+    await page.clock.runFor((16 - (start + releaseAt + duration) % 16) % 16)
     await mount(page, {
       swipe: order !== 'no-swipe', swipeFirst: order === 'swipe-first',
       autoplay: { pauseOnHover: false, pauseOnFocus: false, pauseOnInteraction: false },
-      options: { transitionDuration: 600 },
+      options: { transitionDuration: duration },
     })
-    await page.clock.runFor(1050)
+    await page.clock.runFor(releaseAt)
     expect(await readState(page)).toMatchObject({ paused: true, running: false, remaining: 1000 })
     const phase = await page.evaluate(() => {
       const viewport = document.querySelector('#controls-host .carousel__viewport')
@@ -69,7 +76,10 @@ for (const order of ['no-swipe', 'autoplay-first', 'swipe-first']) {
     })
     expect(phase).toBe('animation')
     expect(await readState(page)).toMatchObject({ paused: true, running: false, remaining: 1000 })
-    await page.clock.runFor(610)
+    const beforeSettlement = order === 'no-swipe' ? 1000 + duration - releaseAt - 1 : duration - 1
+    await page.clock.runFor(beforeSettlement)
+    expect(await readState(page)).toMatchObject({ paused: true, running: false, remaining: 1000 })
+    await page.clock.runFor(610 - beforeSettlement)
     expect(await page.evaluate(() => window.controlsFixture.carousel.getRenderState().phase)).toBe('idle')
     const settled = await readState(page)
     expect(settled.running).toBe(true)

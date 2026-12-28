@@ -223,6 +223,7 @@ export function createAutoplay(options = {}) {
       }
       listen(document, 'visibilitychange', () => {
         hidden = document.hidden === true
+        if (hidden) heldPointers.clear()
         suspendOrResume()
       })
 
@@ -237,8 +238,7 @@ export function createAutoplay(options = {}) {
         if (pauseOnInteraction) stop()
         else suspendOrResume()
       })
-      const releasePointer = event => {
-        if (!heldPointers.delete(event.pointerId)) return
+      const afterRelease = () => {
         if (typeof context.getRenderState !== 'function') {
           suspendOrResume()
           return
@@ -251,6 +251,14 @@ export function createAutoplay(options = {}) {
           suspendOrResume()
         })
       }
+      const releasePointer = event => {
+        if (heldPointers.delete(event.pointerId)) afterRelease()
+      }
+      listen(eventWindow, 'blur', () => {
+        if (!heldPointers.size) return
+        heldPointers.clear()
+        afterRelease()
+      })
       listen(eventWindow, 'pointerup', releasePointer)
       listen(eventWindow, 'pointercancel', releasePointer)
 

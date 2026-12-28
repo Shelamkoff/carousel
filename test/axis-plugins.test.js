@@ -428,3 +428,32 @@ test('parallax finds framework-replaced layers and ignores a stale cached class 
     assert.equal(fourth.style.transform, 'translateX(20%)', 'renamed wrappers are no longer render targets')
   } finally { parallax.destroy() }
 })
+
+test('swipe abandons an interrupted drag and accepts the next pointer after focus loss', () => {
+  for (const reason of ['blur', 'hidden']) {
+    const { context, viewport, state, pointer, eventWindow } = fixture()
+    const document = Object.assign(new EventTarget(), viewport.ownerDocument)
+    viewport.ownerDocument = document
+    const swipe = createSwipe()
+    swipe.install(context)
+    try {
+      pointer('pointerdown', 200, 250)
+      pointer('pointermove', 200, 140)
+      if (reason === 'blur') eventWindow.dispatchEvent(new Event('blur'))
+      else {
+        document.hidden = true
+        document.dispatchEvent(new Event('visibilitychange'))
+        document.hidden = false
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      pointer('pointerup', 200, 140)
+      assert.deepEqual(state.navigations, [])
+      assert.deepEqual(state.snaps, [0])
+      assert.deepEqual(state.releases, [7])
+      pointer('pointerdown', 200, 250, { pointerId: 8 })
+      pointer('pointermove', 200, 140, { pointerId: 8 })
+      pointer('pointerup', 200, 140, { pointerId: 8 })
+      assert.equal(state.navigations.length, 1)
+    } finally { swipe.destroy() }
+  }
+})
