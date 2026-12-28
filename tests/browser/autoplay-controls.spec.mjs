@@ -272,3 +272,19 @@ test('autoplay progress excludes slide transition time and starts a new display 
   expect(state.remaining).toBeLessThanOrEqual(1000)
   await expect(page.locator('.carousel__counter')).toHaveText('2 / 7')
 })
+
+test('a slide stopping pointerup propagation cannot leave swipe or autoplay suspended', async ({ page }) => {
+  await mount(page, {
+    autoplay: { pauseOnInteraction: false, pauseOnHover: false, pauseOnFocus: false },
+  })
+  await page.evaluate(() => {
+    const slide = document.querySelector('#controls-host article')
+    const pointer = { pointerId: 7, button: 0, pointerType: 'mouse', isPrimary: true, bubbles: true, clientY: 100 }
+    slide.addEventListener('pointerup', event => event.stopPropagation())
+    for (const [type, clientX] of [['pointerdown', 320], ['pointermove', 120], ['pointerup', 120]]) {
+      slide.dispatchEvent(new PointerEvent(type, { ...pointer, clientX }))
+    }
+  })
+  await page.clock.runFor(32)
+  expect(await readState(page)).toMatchObject({ running: true, paused: false, index: 1 })
+})

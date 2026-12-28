@@ -236,8 +236,8 @@ export function createSwipe(options = {}) {
       // pointerdown on viewport, move/up on WINDOW (captures fast drags outside viewport)
       viewport.addEventListener('pointerdown', onDown, { signal })
       eventWindow.addEventListener('pointermove', onMove, { signal })
-      eventWindow.addEventListener('pointerup', onUp, { signal })
-      eventWindow.addEventListener('pointercancel', onCancel, { signal })
+      eventWindow.addEventListener('pointerup', onUp, { signal, capture: true })
+      eventWindow.addEventListener('pointercancel', onCancel, { signal, capture: true })
       // A window or tab switch can prevent pointerup from reaching this page.
       eventWindow.addEventListener('blur', interrupt, { signal })
       const ownerDocument = viewport.ownerDocument

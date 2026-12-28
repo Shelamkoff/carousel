@@ -116,10 +116,10 @@ export function createAutoScroll(options = {}) {
     publish()
   }
 
-  function listen(target, event, callback) {
+  function listen(target, event, callback, capture = false) {
     if (!target?.addEventListener) return
-    target.addEventListener(event, callback)
-    removers.push(() => target.removeEventListener(event, callback))
+    target.addEventListener(event, callback, capture)
+    removers.push(() => target.removeEventListener(event, callback, capture))
   }
 
   return {
@@ -180,8 +180,8 @@ export function createAutoScroll(options = {}) {
         // installation order. Observe the final owner after all handlers run.
         schedule()
       }
-      listen(view, 'pointerup', release)
-      listen(view, 'pointercancel', release)
+      listen(view, 'pointerup', release, true)
+      listen(view, 'pointercancel', release, true)
       listen(view, 'blur', () => { pointers.clear(); schedule() })
       removers.push(
         context.on('slide:beforeChange', () => {

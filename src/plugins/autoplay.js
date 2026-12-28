@@ -164,10 +164,10 @@ export function createAutoplay(options = {}) {
     if (ctx === owner && (!wasActive || wasPaused !== suspended() || wasRunning !== (timer !== null))) publish()
   }
 
-  function listen(target, event, handler) {
+  function listen(target, event, handler, capture = false) {
     if (!target?.addEventListener) return
-    target.addEventListener(event, handler)
-    removers.push(() => target.removeEventListener(event, handler))
+    target.addEventListener(event, handler, capture)
+    removers.push(() => target.removeEventListener(event, handler, capture))
   }
 
   const plugin = {
@@ -259,8 +259,9 @@ export function createAutoplay(options = {}) {
         heldPointers.clear()
         afterRelease()
       })
-      listen(eventWindow, 'pointerup', releasePointer)
-      listen(eventWindow, 'pointercancel', releasePointer)
+      // A child can stop bubbling after we have tracked the pointer.
+      listen(eventWindow, 'pointerup', releasePointer, true)
+      listen(eventWindow, 'pointercancel', releasePointer, true)
 
       unsubs.push(
         context.on('slide:beforeChange', () => {

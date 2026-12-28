@@ -272,3 +272,19 @@ test('autoplay and continuous playback are rejected in either installation order
   expect(result).toHaveLength(2)
   expect(result.every(message => message.includes('autoplay and autoscroll'))).toBe(true)
 })
+
+test('continuous scrolling resumes when a child stops pointercancel bubbling', async ({ page }) => {
+  await mount(page)
+  const paused = await page.evaluate(() => {
+    const card = document.querySelector('#host article')
+    const pointer = { pointerId: 11, button: 0, pointerType: 'touch', isPrimary: true, bubbles: true }
+    card.addEventListener('pointercancel', event => event.stopPropagation())
+    card.dispatchEvent(new PointerEvent('pointerdown', pointer))
+    const paused = window.fixture.scroll.getState().paused
+    card.dispatchEvent(new PointerEvent('pointercancel', pointer))
+    return paused
+  })
+  expect(paused).toBe(true)
+  await page.clock.runFor(64)
+  expect(await read(page)).toMatchObject({ running: true, paused: false, phase: 'scroll' })
+})
