@@ -16,7 +16,10 @@
       },
       "import": "./dist/src/index.js"
     },
-    "./styles.css": "./dist/styles/carousel.css",
+    "./styles.css": {
+      "types": "./dist/styles/carousel.d.ts",
+      "default": "./dist/styles/carousel.css"
+    },
     "./package.json": "./package.json"
   },
   "files": [

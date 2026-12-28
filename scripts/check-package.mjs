@@ -54,7 +54,7 @@ try {
     await writeFile(join(workspace, name), source.replaceAll('../src/index.js', '@shelamkoff/carousel'))
   }
   for (const [module, resolution] of [['NodeNext', 'NodeNext'], ['ESNext', 'Bundler']]) {
-    run([tsc, '--noEmit', '--strict', '--module', module, '--moduleResolution', resolution,
+    run([tsc, '--noEmit', '--strict', '--noUncheckedSideEffectImports', '--module', module, '--moduleResolution', resolution,
       '--target', 'ES2022', '--lib', 'ES2022,DOM', ...consumers])
   }
   console.log(`Verified ${pack.filename} (${paths.length} files), installed ESM, CSS, NodeNext and Bundler types`)

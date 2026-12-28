@@ -5,7 +5,9 @@ test.beforeEach(async ({ page }) => {
   const failures = []
   errors.set(page, failures)
   page.on('pageerror', error => failures.push(error.message))
-  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  // Stop the clock before navigation so a slow load cannot pass the target.
+  await page.clock.install({ time: new Date('2025-12-31T23:59:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.route('**/__scroll_reentry__', route => route.fulfill({
     contentType: 'text/html',
     body: `<!doctype html><html><head>
@@ -15,7 +17,6 @@ test.beforeEach(async ({ page }) => {
       </head><body><div id="host"></div></body></html>`,
   }))
   await page.goto('/__scroll_reentry__')
-  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.evaluate(async () => {
     const lib = await import('/src/index.js')
     const slides = Array.from({ length: 8 }, (_, index) => ({ content: `<article>${index}</article>` }))

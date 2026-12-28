@@ -6,7 +6,9 @@ test.beforeEach(async ({ page }) => {
   const errors = []
   pageErrors.set(page, errors)
   page.on('pageerror', error => errors.push(error.message))
-  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  // Stop the clock before navigation so a slow load cannot pass the target.
+  await page.clock.install({ time: new Date('2025-12-31T23:59:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.route('**/__autoplay_controls__', route => route.fulfill({
     contentType: 'text/html',
     body: `<!doctype html><html><head>
@@ -16,7 +18,6 @@ test.beforeEach(async ({ page }) => {
     </head><body><div id="controls-host"></div><button id="outside-control">Outside carousel</button></body></html>`,
   }))
   await page.goto('/__autoplay_controls__')
-  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
 })
 
 test.afterEach(async ({ page }) => {

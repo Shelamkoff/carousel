@@ -1,3 +1,4 @@
+import '@shelamkoff/carousel/styles.css'
 import {
   Carousel,
   carouselStylesUrl,

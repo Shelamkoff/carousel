@@ -66,6 +66,20 @@ test('the live demo previews built-in and application-defined reveal transitions
   const presets = page.getByRole('group', { name: 'Slide transition presets' })
   await expect(presets.getByRole('button')).toHaveCount(13)
   await page.getByLabel('Duration', { exact: true }).selectOption('400')
+  // The overlay may already be gone when Playwright regains control after
+  // a click. Observe its insertion in the page, then check removal as usual.
+  const transitions = await page.locator('#demo-transitions').evaluateHandle(host => {
+    const seen = []
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.matches?.('.carousel__transition')) seen.push(node.dataset.transition)
+        }
+      }
+    })
+    observer.observe(host, { childList: true, subtree: true })
+    return { seen, observer }
+  })
   const effects = [
     ['stairs', 'Stairs'], ['stairs-horizontal', 'Horizontal stairs'],
     ['pixel', 'Pixel'], ['curtain', 'Curtain'],
@@ -78,11 +92,13 @@ test('the live demo previews built-in and application-defined reveal transitions
     await presets.getByRole('button', { name: label, exact: true }).click()
     await expect(presets.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true')
     const overlay = page.locator('#demo-transitions .carousel__transition')
-    await expect(overlay).toHaveAttribute('data-transition', effect)
+    await expect.poll(() => transitions.evaluate(({ seen }, i) => seen[i], index)).toBe(effect)
     await expect(overlay).toHaveCount(0)
     await expect(page.locator('#transition-status')).toHaveText(`${label} · slide ${(index + 1) % 6 + 1} of 6`)
     await expect(page.getByRole('link', { name: 'Link to this effect' })).toHaveAttribute('href', `?transition=${effect}#transitions-example`)
   }
+  await transitions.evaluate(({ observer }) => observer.disconnect())
+  await transitions.dispose()
   await page.getByLabel('Duration', { exact: true }).selectOption('400')
   await page.getByRole('region', { name: 'Reveal transitions example', exact: true })
     .getByRole('button', { name: 'Next slide', exact: true }).click()
