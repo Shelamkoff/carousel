@@ -25,25 +25,36 @@ export class BreakpointManager {
    */
   constructor(baseOptions, breakpoints, view = window) {
     this.#view = view
-    this.#baseOptions = { ...baseOptions }
+    this.#replaceQueries(baseOptions, breakpoints)
+  }
 
-    this.#breakpoints = breakpoints
+  #replaceQueries(baseOptions, breakpoints) {
+    const base = { ...baseOptions }
+    const sorted = breakpoints
       ? Object.entries(breakpoints)
           .map(([k, v]) => [Number(k), v])
           .filter(([minWidth]) => Number.isFinite(minWidth) && minWidth >= 0)
           .sort((a, b) => /** @type {number} */ (a[0]) - /** @type {number} */ (b[0]))
       : []
 
-    this.#setupQueries()
-  }
-
-  #setupQueries() {
-    for (const [minWidth] of this.#breakpoints) {
-      const mql = this.#view.matchMedia(`(min-width: ${minWidth}px)`)
-      const handler = () => this.#onChange?.()
-      mql.addEventListener('change', handler)
-      this.#queries.push({ mql, handler })
+    // Keep the live layout subscribed until every replacement is ready.
+    const queries = []
+    try {
+      for (const [minWidth] of sorted) {
+        const mql = this.#view.matchMedia(`(min-width: ${minWidth}px)`)
+        const handler = () => this.#onChange?.()
+        queries.push({ mql, handler })
+        mql.addEventListener('change', handler)
+      }
+    } catch (error) {
+      for (const { mql, handler } of queries) mql.removeEventListener?.('change', handler)
+      throw error
     }
+
+    this.#clearQueries()
+    this.#baseOptions = base
+    this.#breakpoints = sorted
+    this.#queries = queries
   }
 
   #clearQueries() {
@@ -90,15 +101,7 @@ export class BreakpointManager {
    * @param {import('./types').CarouselOptions} options
    */
   updateBase(options) {
-    this.#baseOptions = { ...options }
-    this.#clearQueries()
-    this.#breakpoints = options.breakpoints
-      ? Object.entries(options.breakpoints)
-          .map(([k, v]) => [Number(k), v])
-          .filter(([minWidth]) => Number.isFinite(minWidth) && minWidth >= 0)
-          .sort((a, b) => /** @type {number} */ (a[0]) - /** @type {number} */ (b[0]))
-      : []
-    this.#setupQueries()
+    this.#replaceQueries(options, options.breakpoints)
   }
 
   /** Remove all matchMedia listeners. */
