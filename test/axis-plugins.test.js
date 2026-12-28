@@ -457,3 +457,60 @@ test('swipe abandons an interrupted drag and accepts the next pointer after focu
     } finally { swipe.destroy() }
   }
 })
+
+test('swipe does not start after a slide has cancelled the pointer gesture', () => {
+  const { context, viewport, state, pointer } = fixture()
+  viewport.addEventListener('pointerdown', event => event.preventDefault(), { once: true })
+  const swipe = createSwipe()
+  swipe.install(context)
+  try {
+    pointer('pointerdown', 100, 200)
+    pointer('pointermove', 100, 50)
+    pointer('pointerup', 100, 50)
+    assert.equal(state.stops, 0)
+    assert.deepEqual(state.navigations, [])
+    pointer('pointerdown', 100, 200)
+    pointer('pointermove', 100, 50)
+    pointer('pointerup', 100, 50)
+    assert.equal(state.navigations.length, 1)
+  } finally { swipe.destroy() }
+})
+
+test('native media controls and custom value widgets keep their drags inside slides', () => {
+  const { context, viewport, state, pointer } = fixture()
+  const swipe = createSwipe()
+  swipe.install(context)
+  try {
+    for (const tag of ['video', 'audio', 'div']) {
+      const control = node(tag)
+      if (tag === 'div') control.setAttribute('role', 'slider')
+      else control.controls = true
+      pointer('pointerdown', 100, 200, { composedPath: () => [node('span'), control, viewport] })
+      pointer('pointermove', 100, 50)
+      pointer('pointerup', 100, 50)
+      assert.deepEqual(state.navigations, [], tag)
+    }
+    const video = node('video')
+    pointer('pointerdown', 100, 200, { composedPath: () => [video, viewport] })
+    pointer('pointermove', 100, 50)
+    pointer('pointerup', 100, 50)
+    assert.equal(state.navigations.length, 1)
+  } finally { swipe.destroy() }
+})
+
+test('custom sliders and spinbuttons keep value navigation keys even on nested thumb elements', () => {
+  const { context, viewport, state } = fixture()
+  const keyboard = createKeyboard()
+  keyboard.install(context)
+  try {
+    for (const role of ['slider', 'spinbutton']) {
+      const field = node()
+      field.setAttribute('role', role)
+      for (const key of ['Home', 'End', 'ArrowUp', 'ArrowDown']) {
+        const event = emit(viewport, 'keydown', { key, composedPath: () => [node('span'), field, viewport] })
+        assert.equal(event.defaultPrevented, false, role + ' ' + key)
+      }
+    }
+    assert.deepEqual(state.navigations, [])
+  } finally { keyboard.destroy() }
+})

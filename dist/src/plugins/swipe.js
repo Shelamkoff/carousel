@@ -1,3 +1,4 @@
+import { isValueControl } from '../dom.js'
 import { getLastSlideIndex } from '../navigation.js'
 import { navigationTarget } from './navigation.js'
 
@@ -90,15 +91,14 @@ export function createSwipe(options = {}) {
       onDown = /** @param {PointerEvent} e */ (e) => {
         suppressClick = false
         if (!enableMouse && e.pointerType === 'mouse') return
-        if (e.button !== 0) return
+        if (e.defaultPrevented || e.button !== 0) return
         if (dragging || (e.pointerType === 'touch' && !e.isPrimary)) return
         // Controls and editors own their pointer gestures, including nodes
         // exposed through an open shadow root's composed event path.
         const path = e.composedPath?.() ?? []
         for (const node of path.length ? path : [e.target]) {
           const element = /** @type {HTMLElement} */ (node)
-          const tag = element?.tagName
-          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element?.isContentEditable) return
+          if (isValueControl(element)) return
           if (element?.closest?.('.carousel__arrow, .carousel__dot, .carousel__thumb, .carousel__controls')) return
           if (node === viewport) break
           if (element?.classList?.contains?.('carousel')) return

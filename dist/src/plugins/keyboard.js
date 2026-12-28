@@ -1,3 +1,5 @@
+import { isValueControl } from '../dom.js'
+
 /**
  * Keyboard plugin — arrow key navigation.
  *
@@ -50,9 +52,7 @@ export function createKeyboard(options = {}) {
 
         for (const node of path.length ? path : [e.target]) {
           const element = /** @type {HTMLElement} */ (node)
-          const tag = element?.tagName
-          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element?.isContentEditable) return
-          if ((tag === 'VIDEO' || tag === 'AUDIO') && /** @type {HTMLMediaElement} */ (element).controls) return
+          if (isValueControl(element)) return
           if (node === root) break
           // A nested carousel owns its keys even when its orthogonal axis
           // leaves a particular arrow key available for native page scrolling.

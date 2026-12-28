@@ -15,6 +15,15 @@ export function isHTMLElement(value) {
   }
 }
 
+/** Native controls and ARIA value widgets own their gestures inside a slide. */
+export function isValueControl(element) {
+  const tag = element?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element?.isContentEditable) return true
+  if ((tag === 'VIDEO' || tag === 'AUDIO') && element.controls) return true
+  const role = element?.getAttribute?.('role')?.trim().toLowerCase()
+  return role === 'slider' || role === 'spinbutton'
+}
+
 const formControls = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'FIELDSET', 'OPTION', 'OPTGROUP'])
 
 /** Inert copies must also stay outside form submission and constraint validation. */
