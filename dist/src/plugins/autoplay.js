@@ -210,17 +210,18 @@ export function createAutoplay(options = {}) {
         })
       }
       if (pauseOnFocus) {
+        // Slide content can stop focus events before they bubble to the root.
         listen(root, 'focusin', () => {
           focused = true
           ignoreFocus = false
           suspendOrResume()
-        })
+        }, true)
         listen(root, 'focusout', event => {
           if (root?.contains?.(event.relatedTarget)) return
           focused = false
           ignoreFocus = false
           suspendOrResume()
-        })
+        }, true)
       }
       listen(document, 'visibilitychange', () => {
         hidden = document.hidden === true

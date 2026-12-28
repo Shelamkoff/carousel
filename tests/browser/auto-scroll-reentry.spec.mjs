@@ -174,6 +174,26 @@ test('scope removal during the initial scroll render retires the not-yet-returne
 })
 
 for (const name of ['autoplay', 'autoscroll']) {
+  for (const event of ['focusin', 'focusout']) {
+    test(`${name} tracks keyboard focus when a slide stops ${event} bubbling`, async ({ page }) => {
+      const result = await page.evaluate(({ name, event }) => {
+        const { lib, carousel } = window.scrollReentry
+        const slide = carousel.getSlideElement()
+        const button = slide.appendChild(document.createElement('button'))
+        slide.addEventListener(event, e => e.stopPropagation())
+        const plugin = name === 'autoplay'
+          ? lib.createAutoplay({ pauseOnHover: false })
+          : lib.createAutoScroll({ pauseOnHover: false })
+        carousel.use(plugin)
+        button.focus()
+        const paused = plugin.getState().paused
+        button.blur()
+        return { paused, runningAfterBlur: plugin.getState().running }
+      }, { name, event })
+      expect(result).toEqual({ paused: true, runningAfterBlur: true })
+    })
+  }
+
   test(`${name} respects existing focus inside a closed shadow root at installation`, async ({ page }) => {
     const result = await page.evaluate(name => {
       const { lib, carousel, context } = window.scrollReentry

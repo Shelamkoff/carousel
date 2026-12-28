@@ -154,13 +154,14 @@ export function createAutoScroll(options = {}) {
         listen(root, 'mouseleave', () => { hovered = false; ignoreHover = false; reconcile() })
       }
       if (pauseOnFocus) {
-        listen(root, 'focusin', () => { focused = true; ignoreFocus = false; reconcile() })
+        // Slide content can stop focus events before they bubble to the root.
+        listen(root, 'focusin', () => { focused = true; ignoreFocus = false; reconcile() }, true)
         listen(root, 'focusout', event => {
           if (root.contains(event.relatedTarget)) return
           focused = false
           ignoreFocus = false
           reconcile()
-        })
+        }, true)
       }
       listen(document, 'visibilitychange', () => {
         hidden = document.hidden === true
