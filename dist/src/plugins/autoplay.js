@@ -192,7 +192,8 @@ export function createAutoplay(options = {}) {
       eventWindow = document?.defaultView ?? globalThis.window ?? null
       hidden = document?.hidden === true
       hovered = pauseOnHover && !!root?.matches?.(':hover')
-      focused = pauseOnFocus && !!root?.contains?.(document?.activeElement)
+      // In a shadow tree document.activeElement points at the host.
+      focused = pauseOnFocus && !!root?.contains?.(root.getRootNode?.()?.activeElement ?? document?.activeElement)
       lastIndex = context.getIndex()
       lastCount = context.getSlideCount()
 

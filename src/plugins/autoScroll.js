@@ -145,7 +145,8 @@ export function createAutoScroll(options = {}) {
       const preference = view?.matchMedia?.('(prefers-reduced-motion: reduce)')
       hidden = document?.hidden === true
       hovered = pauseOnHover && !!root?.matches?.(':hover')
-      focused = pauseOnFocus && !!root?.contains?.(document?.activeElement)
+      // In a shadow tree document.activeElement points at the host.
+      focused = pauseOnFocus && !!root?.contains?.(root.getRootNode?.()?.activeElement ?? document?.activeElement)
       reducedMotion = respectReducedMotion && preference?.matches === true
 
       if (pauseOnHover) {

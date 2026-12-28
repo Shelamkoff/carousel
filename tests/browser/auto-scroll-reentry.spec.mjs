@@ -172,3 +172,26 @@ test('scope removal during the initial scroll render retires the not-yet-returne
   await page.clock.runFor(500)
   expect(await page.evaluate(() => window.scrollReentry.carousel.getRenderState().position)).toBe(stopped.position)
 })
+
+for (const name of ['autoplay', 'autoscroll']) {
+  test(`${name} respects existing focus inside a closed shadow root at installation`, async ({ page }) => {
+    const result = await page.evaluate(name => {
+      const { lib, carousel, context } = window.scrollReentry
+      const host = document.createElement('section')
+      document.body.append(host)
+      const shadow = host.attachShadow({ mode: 'closed' })
+      const root = context.getRoot()
+      shadow.append(root)
+      root.tabIndex = 0
+      root.focus()
+      const plugin = name === 'autoplay'
+        ? lib.createAutoplay({ pauseOnHover: false })
+        : lib.createAutoScroll({ pauseOnHover: false })
+      carousel.use(plugin)
+      const paused = plugin.getState().paused
+      root.blur()
+      return { paused, runningAfterBlur: plugin.getState().running }
+    }, name)
+    expect(result).toEqual({ paused: true, runningAfterBlur: true })
+  })
+}
