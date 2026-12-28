@@ -21,7 +21,8 @@ export function isValueControl(element) {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element?.isContentEditable) return true
   if ((tag === 'VIDEO' || tag === 'AUDIO') && element.controls) return true
   const role = element?.getAttribute?.('role')?.trim().toLowerCase()
-  return role === 'slider' || role === 'spinbutton'
+  return role === 'slider' || role === 'spinbutton' || role === 'textbox'
+    || role === 'searchbox' || role === 'combobox' || role === 'listbox'
 }
 
 const formControls = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'FIELDSET', 'OPTION', 'OPTGROUP'])
@@ -33,9 +34,12 @@ export function disableCopyControl(element) {
 
 /** Prefer atomic DOM moves. The fallback preserves focused controls where possible. */
 export function moveElement(parent, node, before = null) {
-  let focused = node.ownerDocument?.activeElement
+  // The document only exposes the host for slides inside a shadow tree.
+  // Check containment before descending into an embedded component.
+  const active = node.getRootNode?.()?.activeElement ?? node.ownerDocument?.activeElement
+  const restoreFocus = active && (node === active || node.contains?.(active))
+  let focused = active
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
-  const restoreFocus = focused && (node === focused || node.contains?.(focused))
   const selection = restoreFocus && typeof focused.selectionStart === 'number'
     ? { start: focused.selectionStart, end: focused.selectionEnd, direction: focused.selectionDirection,
         value: focused.value, type: focused.type } : null
