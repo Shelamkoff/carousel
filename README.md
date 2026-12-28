@@ -258,6 +258,8 @@ scroll.start()
 scroll.update({ speed: 80, direction: 'backward' })
 ```
 
+Autoplay and continuous scrolling track touch, pen contact and primary mouse button presses. Both plugins ignore `pointerdown` events canceled by an earlier listener.
+
 `forward` moves the gallery left in horizontal mode and up in vertical mode; `backward` moves it right/down. A loop moves continuously across its boundary. Finite navigation stops at the edge without wrapping; reversing direction resumes requested scrolling. Hover, focus, held pointers, a hidden tab and an active navigation transition suspend movement. After a gesture or navigation it resumes by default; `pauseOnInteraction: true` requires an explicit restart. Reduced-motion preferences pause scrolling by default, including explicit `start()` calls.
 
 Use `getState()` and `autoscroll:state` to build a pause/resume button. The built-in `createControls()` time progress belongs to interval autoplay. `createAutoplay()` and `createAutoScroll()` cannot be installed together on one carousel. See [Auto scroll](src/plugins/autoScroll/README.md) for all options, lifecycle rules and the motion API.

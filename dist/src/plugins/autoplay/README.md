@@ -21,6 +21,8 @@ Starts automatically when installed and a next destination exists. The first adv
 | `pauseOnFocus` | `true` | Suspend while a control or slide has keyboard focus. |
 | `pauseOnInteraction` | `true` | Stop after manual navigation or pointer interaction. Use `false` to resume after gestures and transitions. |
 
+The plugin tracks touch, pen contact and primary mouse button presses. It ignores a `pointerdown` event if an earlier listener called `preventDefault()`.Presses on the built-in controls are also ignored.
+
 A hidden document always suspends playback. Multiple held pointers keep it suspended until all have ended. Hover, focus, visibility suspension and `stop()` preserve the remaining display time; `start()` resumes it. Explicit Play can override the current hover/focus pause so the button works while it is hovered or focused. The next entry or focus move pauses again. Hidden documents and held pointers cannot be overridden.
 
 Navigation resets display time after the transition finishes. A pure resize preserves time; a changed slide collection or cancelled transition starts a fresh interval. The plugin stops at the final finite page, with at most one source slide, or when a loop's scroll step cannot change the selected slide. `start()` then stays inactive until navigation is possible. The controls button is disabled in that state; navigate backward or change the collection before restarting.
