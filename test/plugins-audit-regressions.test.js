@@ -712,3 +712,53 @@ test('built-in navigation installs and rebuilds without any string HTML sink', (
     else globalThis.document = originalDocument
   }
 })
+
+test('destroy during initial lazy preload leaves no subscriptions on the old carousel', () => {
+  const plugin = createLazyLoad({ preload: 0 })
+  let disconnected = 0, subscriptions = 0
+  class Observer {
+    observe() {}
+    disconnect() { disconnected++ }
+  }
+  const slide = { dataset: { index: '0' }, classList: { add() {} } }
+  const context = eventContext({
+    getViewport: () => ({ ownerDocument: { defaultView: { IntersectionObserver: Observer } } }),
+    getSlideCount: () => 1,
+    getIndex: () => 0,
+    isLoop: () => false,
+    getSlideElements: () => [slide],
+    getSlides: () => [{ lazy: true }],
+    getSlide: () => ({ lazy: true }),
+    getSlideElement: () => slide,
+    renderSlide: () => true,
+    on() { subscriptions++; return () => { subscriptions-- } },
+    emit(type) { if (type === 'slide:lazyload') plugin.destroy() },
+  })
+  try {
+    plugin.install(context)
+    assert.equal(disconnected, 1)
+    assert.equal(subscriptions, 0)
+  } finally { plugin.destroy() }
+})
+
+test('synchronous observation stops iterating if the first lazy slide destroys its installation', () => {
+  const plugin = createLazyLoad({ preload: 0 })
+  const slides = [0, 1].map(index => ({ dataset: { index: String(index) }, classList: { add() {} } }))
+  const observed = []
+  class Observer {
+    constructor(callback) { this.callback = callback }
+    observe(target) { observed.push(target); this.callback([{ target, isIntersecting: true }]) }
+    disconnect() {}
+  }
+  const context = eventContext({
+    getViewport: () => ({ ownerDocument: { defaultView: { IntersectionObserver: Observer } } }),
+    getSlideCount: () => 2, getIndex: () => 0, isLoop: () => false,
+    getSlides: () => slides.map(() => ({ lazy: true })), getSlide: () => ({ lazy: true }),
+    getSlideElements: () => slides, getSlideElement: index => slides[index],
+    renderSlide: () => true,
+    on() { assert.fail('listener registered after destroy') },
+    emit(type) { if (type === 'slide:lazyload') plugin.destroy() },
+  })
+  plugin.install(context)
+  assert.deepEqual(observed, [slides[0]])
+})

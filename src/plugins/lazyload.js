@@ -130,16 +130,18 @@ export function createLazyLoad(options = {}) {
 
   function observeLazySlides() {
     if (!observer || !ctx) return
+    const installedObserver = observer
     const slideEls = ctx.getSlideElements()
     const slides = ctx.getSlides()
 
     for (let i = 0; i < slideEls.length; i++) {
+      if (observer !== installedObserver) return
       const el = slideEls[i]
       if (el.dataset.loaded === 'true' || el.dataset.loaded === 'error') continue
       if (el.dataset.clone === 'true') continue
       const idx = parseInt(el.dataset.index ?? '-1', 10)
       if (idx < 0 || idx >= slides.length || !slides[idx].lazy) continue
-      observer.observe(el)
+      installedObserver.observe(el)
     }
   }
 
@@ -174,7 +176,10 @@ export function createLazyLoad(options = {}) {
       observer = installedObserver
 
       observeLazySlides()
+      if (observer !== installedObserver) return
       preloadAdjacent()
+      // Initial rendering can synchronously destroy or replace this plugin.
+      if (observer !== installedObserver) return
 
       unsubs.push(
         // Effects and distant jumps must start with rendered target content.
