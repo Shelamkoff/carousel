@@ -229,6 +229,7 @@ export function createAutoplay(options = {}) {
       })
 
       listen(viewport, 'pointerdown', event => {
+        if (event.defaultPrevented || (event.button !== undefined && event.button !== 0)) return
         const path = event.composedPath?.() ?? [event.target]
         if (path.some(node => node?.classList?.contains?.('carousel__controls'))
           || event.target?.closest?.('.carousel__controls')) return

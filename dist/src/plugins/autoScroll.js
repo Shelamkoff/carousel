@@ -174,7 +174,7 @@ export function createAutoScroll(options = {}) {
         }))
       }
       listen(viewport, 'pointerdown', event => {
-        if (event.button !== undefined && event.button !== 0) return
+        if (event.defaultPrevented || (event.button !== undefined && event.button !== 0)) return
         pointers.add(event.pointerId)
         if (pauseOnInteraction) stop()
         else reconcile()

@@ -407,3 +407,13 @@ test('auto scroll responds to legacy reduced motion changes until uninstall', t 
   carousel.unuse(scroll.name)
   assert.equal(listeners.size, 0)
 })
+
+test('continuous scrolling ignores a pointer press already handled by slide content', t => {
+  const scroll = createAutoScroll({ pauseOnInteraction: true })
+  const { host } = createCarousel(t, { loop: true, plugins: [scroll] })
+  const viewport = host.querySelector('.carousel__viewport')
+  viewport.dispatchEvent({ type: 'pointerdown', pointerId: 1, button: 0, defaultPrevented: true })
+  assert.equal(scroll.getState().running, true)
+  viewport.dispatchEvent({ type: 'pointerdown', pointerId: 2, button: 0 })
+  assert.equal(scroll.isActive(), false)
+})

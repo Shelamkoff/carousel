@@ -632,3 +632,19 @@ test('losing a pointer on blur or tab switch does not leave autoplay suspended',
     assert.equal(env.nextCalls, 1)
   }
 })
+
+test('secondary and consumed pointer presses leave the autoplay deadline intact', t => {
+  const env = environment(t)
+  const autoplay = env.install(createAutoplay({ interval: 1000 }))
+  env.advance(400)
+  for (const press of [{ button: 2 }, { button: 1 }, { button: 0, defaultPrevented: true }]) {
+    env.viewport.dispatch('pointerdown', { pointerId: 5, ...press })
+    assert.equal(autoplay.getState().running, true)
+    assert.equal(autoplay.getState().remaining, 600)
+    env.view.dispatch('pointerup', { pointerId: 5 })
+  }
+  env.advance(600)
+  assert.equal(env.nextCalls, 1)
+  env.viewport.dispatch('pointerdown', { pointerId: 6, button: 0 })
+  assert.equal(autoplay.isActive(), false)
+})
