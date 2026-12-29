@@ -530,3 +530,33 @@ test('all immediate transition families publish the final settled render snapsho
     carousel.destroy()
   }
 })
+
+test('cleanup errors identify their retired source rather than another current slide', t => {
+  const failingSlide = id => ({ id, content: () => ({
+    element: new Element('article'),
+    destroy() { throw new Error('Cleanup ' + id) },
+  }) })
+  const a = failingSlide('a')
+  const b = failingSlide('b')
+  const { carousel } = createCarousel(t, { startIndex: 0 }, [a, b])
+  const errors = []
+  const sources = []
+  carousel.on('slide:error', ({ index, error, slide, phase }) => {
+    sources.push(slide)
+    errors.push({ index, source: slide?.id, phase, message: error.message, current: carousel.getSlide(index)?.id })
+  })
+  // A is moved and replaced; B now occupies the retired wrapper's old index.
+  carousel.setSlides([b, { id: 'a', content: 'New A' }])
+  carousel.removeSlide(0)
+  assert.deepEqual(errors, [
+    { index: 0, source: 'a', phase: 'cleanup', message: 'Cleanup a', current: 'b' },
+    { index: 0, source: 'b', phase: 'cleanup', message: 'Cleanup b', current: 'a' },
+  ])
+  assert.equal(sources[0], a)
+  assert.equal(sources[1], b)
+
+  const broken = { id: 'broken', content() { throw new Error('Factory failed') } }
+  carousel.setSlides([broken])
+  assert.equal(sources[2], broken)
+  assert.deepEqual(errors[2], { index: 0, source: 'broken', phase: 'render', message: 'Factory failed', current: 'broken' })
+})

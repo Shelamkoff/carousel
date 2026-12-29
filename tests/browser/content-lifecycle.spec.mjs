@@ -182,3 +182,32 @@ test('lazyload renders and observes the replacement collection during installati
   expect(selected).toBe('Selected replacement')
   await expect(page.getByText('Observed neighbor')).toHaveCount(1)
 })
+
+test('cleanup errors preserve the original source through keyed replacement and removal', async ({ page }) => {
+  const events = await page.evaluate(async () => {
+    const { Carousel } = await import('/src/index.js')
+    const host = document.createElement('div')
+    host.style.width = '400px'
+    document.body.append(host)
+    const source = id => ({ id, content: () => ({
+      element: document.createElement('article'),
+      destroy() { throw new Error('Cleanup ' + id) },
+    }) })
+    const a = source('a'), b = source('b')
+    const carousel = new Carousel(host, [a, b])
+    const events = []
+    carousel.on('slide:error', ({ index, slide, phase }) => {
+      events.push({ index, source: slide?.id, phase, original: slide === a || slide === b,
+        current: carousel.getSlide(index)?.id })
+    })
+    carousel.setSlides([b, { id: 'a', content: 'New A' }])
+    carousel.removeSlide(0)
+    carousel.destroy()
+    host.remove()
+    return events
+  })
+  expect(events).toEqual([
+    { index: 0, source: 'a', phase: 'cleanup', original: true, current: 'b' },
+    { index: 0, source: 'b', phase: 'cleanup', original: true, current: 'a' },
+  ])
+})

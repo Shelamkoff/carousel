@@ -53,12 +53,12 @@ export class TrackRenderer {
   #geometry = null
   #failedGeometry = false
   #measurementDepth = 0
-  /** @type {((index: number, error: Error) => void) | null} */
+  /** @type {((index: number, error: Error, details: import('./types').SlideErrorDetails) => void) | null} */
   #onRenderError = null
   #document = null
   #view = null
   #revision = 0
-  #content = new SlideContent((index, error) => this.#reportRenderError(index, error))
+  #content = new SlideContent((index, error, details) => this.#reportRenderError(index, error, details))
 
   /**
    * @param {HTMLElement} container
@@ -259,7 +259,7 @@ export class TrackRenderer {
   /** @param {(previousSlideSize: number) => void} cb */
   onResize(cb) { this.#onResize = cb }
 
-  /** @param {(index: number, error: Error) => void} cb */
+  /** @param {(index: number, error: Error, details: import('./types').SlideErrorDetails) => void} cb */
   onRenderError(cb) { this.#onRenderError = cb }
   onLayoutError(cb) { this.#onLayoutError = cb }
   onGeometryError(cb) { this.#onGeometryError = cb }
@@ -267,15 +267,15 @@ export class TrackRenderer {
   get isMeasuringGeometry() { return this.#measurementDepth > 0 }
   get revision() { return this.#revision }
 
-  #reportRenderError(index, error, handler = this.#onRenderError) {
-    if (handler) handler(index, error)
+  #reportRenderError(index, error, details, handler = this.#onRenderError) {
+    if (handler) handler(index, error, details)
     else console.error(`Carousel: failed to render slide ${index}`, error)
   }
 
   /** @param {HTMLElement} el @param {import('./types').SlideData} slide @param {number} index */
   #renderContent(el, slide, index) {
     const revision = this.#revision
-    return this.#content.render(el, slide.content, index, () => this.#revision === revision)
+    return this.#content.render(el, slide.content, index, () => this.#revision === revision, slide)
   }
 
   /** @param {number} trackIndex @param {import('./types').SlideData} slide */
@@ -680,7 +680,7 @@ export class TrackRenderer {
     this.#sourceKeys = []
     this.#document = null
     this.#view = null
-    this.#content.destroy((index, error) => this.#reportRenderError(index, error, report))
+    this.#content.destroy((index, error, details) => this.#reportRenderError(index, error, details, report))
     for (const copy of copies) copy.remove()
     root?.remove()
   }

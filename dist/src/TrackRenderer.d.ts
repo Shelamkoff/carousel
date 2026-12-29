@@ -29,7 +29,7 @@ export class TrackRenderer {
   getRenderSlots(position: number, engine: LoopEngine | null): Array<CarouselLayoutSlot & { element: HTMLElement }>
   build(container: HTMLElement, slides: SlideData[], layout: TrackLayout): { root: HTMLElement; viewport: HTMLElement; track: HTMLElement }
   onResize(callback: (previousSlideSize: number) => void): void
-  onRenderError(callback: (index: number, error: Error) => void): void
+  onRenderError(callback: (index: number, error: Error, details: import('./types.js').SlideErrorDetails) => void): void
   renderSlide(trackIndex: number, slide: SlideData): boolean
   /** True when the operation completed without being superseded; content errors use onRenderError. */
   updateSlide(index: number, slide: SlideData, options?: { refreshContent?: boolean }): boolean

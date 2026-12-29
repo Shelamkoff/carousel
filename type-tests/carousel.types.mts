@@ -54,9 +54,11 @@ carousel.on('slide:change', ({ index, slide: currentSlide }) => {
   void selected
   void content
 })
-carousel.on('slide:error', ({ error }) => {
+carousel.on('slide:error', ({ error, slide, phase }) => {
   const problem: Error = error
-  void problem
+  const source: SlideData = slide
+  const stage: 'render' | 'cleanup' = phase
+  void [problem, source, stage]
 })
 carousel.on('motion:idle', ({ index, position, reason }) => {
   const selected: number = index

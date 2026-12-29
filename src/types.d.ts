@@ -22,6 +22,12 @@ export interface SlideData {
   meta?: Record<string, unknown>
 }
 
+export interface SlideErrorDetails {
+  /** The source whose render or acquired resource failed, even after removal. */
+  readonly slide: SlideData
+  readonly phase: 'render' | 'cleanup'
+}
+
 export type SlidePatch = Partial<Omit<SlideData, 'id'>>
 
 /* ── Transition ── */
@@ -226,7 +232,10 @@ export interface CarouselEventMap {
   'autoplay:state': [payload: AutoplayState]
   'autoscroll:state': [payload: AutoScrollState]
   'slide:lazyload': [payload: { index: number; element: HTMLElement }]
-  'slide:error': [payload: { index: number; error: Error }]
+  'slide:error': [payload: SlideErrorDetails & {
+    /** Last known wrapper index for cleanup, attempted index for render. */
+    index: number; error: Error
+  }]
   'destroy': []
 }
 

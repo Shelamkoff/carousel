@@ -108,8 +108,8 @@ export class Carousel {
       // During initial build consumers cannot subscribe yet, so the renderer
       // reports eager render failures to console. Later failures use events.
       this.#buildDOM()
-      this.#trackRenderer.onRenderError((index, error) => {
-        this.#events.emit('slide:error', { index, error })
+      this.#trackRenderer.onRenderError((index, error, details) => {
+        this.#events.emit('slide:error', { index, error, ...details })
       })
       this.#trackRenderer.onLayoutError((name, error) => {
         this.#dispatchEvents(() => this.#events.emit('layout:error', { name, error }))

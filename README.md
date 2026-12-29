@@ -646,10 +646,10 @@ Reordering and reconciliation retain the selected identity when possible. Removi
 | `autoplay:state` | `{ available, active, paused, running, interval, remaining, progress }`; emitted on state changes, not every frame. |
 | `autoscroll:state` | `{ available, active, paused, running, speed, direction, reducedMotion }`; continuous-scroll state changes, not every frame. |
 | `slide:lazyload` | `{ index, element }` |
-| `slide:error` | `{ index, error }` |
+| `slide:error` | `{ index, error, phase, slide }` |
 | `destroy` | no payload |
 
-Rendering and lazy-load failures are isolated to the affected slide. After construction they are reported through `slide:error`. Initial synchronous render failures are logged to the console because a consumer cannot subscribe until the constructor returns.
+Rendering and lazy-load failures are isolated to the affected slide. After construction they are reported through `slide:error`. Initial synchronous render failures are logged to the console because a consumer cannot subscribe until the constructor returns. The event's `phase` distinguishes render from cleanup; `slide` identifies the original source whose content or resource failed. For cleanup, `index` is the retiring wrapper's last known logical index, which may no longer correspond to that source in the current collection. Use `slide` (or its explicit id) for error attribution.
 
 `motion:idle` is a lightweight lifecycle notification: subscribing does not create per-slide render snapshots. It is coalesced into a microtask after synchronous callbacks finish and is suppressed if replacement motion is still active or the carousel was destroyed. Completed navigation (including zero duration), snapback and a continuous scroll reaching its finite boundary report `'complete'`; cancelling animation, dragging or continuous motion reports `'cancel'` with the final rendered coordinate, without claiming that a destination was reached. Cancellation does not emit `transition:end` or `slide:change`. An already idle `stopAnimation()` is silent. Use this event to resume external work after gesture or animation cancellation; use `render` when each frame is required.
 
