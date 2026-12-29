@@ -217,7 +217,10 @@ export class TrackRenderer {
       if (this.#slideResizeObserver === observer) this.#scheduleObservedLayout()
     })
     this.#slideResizeObserver = observer
-    for (const slide of this.#slideElements) observer.observe(slide)
+    for (const slide of this.#slideElements) {
+      if (this.#vertical) observer.observe(slide)
+      else observer.observe(slide, { box: 'border-box' })
+    }
     if (this.#usesCustomCopyHeight()) {
       for (const copy of this.#copies) observer.observe(copy, { box: 'border-box' })
     }
@@ -436,6 +439,24 @@ export class TrackRenderer {
     return this.#isLoop && !this.#vertical && typeof this.#layoutOptions.layout === 'object'
   }
 
+  #measureSlideHeight(element) {
+    const fallback = () => element.offsetHeight || element.scrollHeight
+    if (!element.getClientRects?.().length) return fallback()
+    const style = this.#view?.getComputedStyle?.(element)
+    if (!style) return fallback()
+
+    // CSSOM resolves the used height without including visual transforms.
+    // offsetHeight rounds to whole CSS pixels, which can clip a fractional
+    // bottom edge and miss height-only ResizeObserver changes.
+    const pixels = value => typeof value === 'string' && value.endsWith('px') ? Number.parseFloat(value) : NaN
+    let height = pixels(style.height)
+    if (style.boxSizing === 'content-box') {
+      height += pixels(style.paddingTop) + pixels(style.paddingBottom)
+        + pixels(style.borderTopWidth) + pixels(style.borderBottomWidth)
+    } else if (style.boxSizing !== 'border-box') return fallback()
+    return Number.isFinite(height) && height > 0 ? height : fallback()
+  }
+
   #updateTrackHeight() {
     if (!this.#track) return
     if (this.#vertical) {
@@ -447,13 +468,13 @@ export class TrackRenderer {
     // Use scrollHeight as fallback since offsetHeight may be 0 before content renders
     let maxH = 0
     for (const el of this.#slideElements) {
-      maxH = Math.max(maxH, el.offsetHeight || el.scrollHeight)
+      maxH = Math.max(maxH, this.#measureSlideHeight(el))
     }
     // A numeric layout may give a decorative copy a narrower width than
     // its original. Include copies that have actually entered the viewport;
     // retain their contribution across navigation until this layout is rebuilt.
     for (const copy of this.#heightCopies) {
-      if (copy.style.width !== '0px') maxH = Math.max(maxH, copy.offsetHeight || copy.scrollHeight)
+      if (copy.style.width !== '0px') maxH = Math.max(maxH, this.#measureSlideHeight(copy))
     }
     const height = maxH + 'px'
     if (this.#track.style.height !== height) this.#track.style.height = height

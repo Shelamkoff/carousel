@@ -148,9 +148,12 @@ test('custom loop height contains a visible narrow copy, follows its resize and 
     try {
       await settle()
       const initial = snapshot()
-      host.style.setProperty('--first-copy-height', '600px')
+      host.style.setProperty('--first-copy-height', '600.25px')
       await settle()
       const grown = snapshot()
+      host.style.setProperty('--first-copy-height', '600.375px')
+      await settle()
+      const fractionallyGrown = snapshot()
       carousel.goTo(1)
       await settle()
       const shifted = snapshot()
@@ -165,7 +168,7 @@ test('custom loop height contains a visible narrow copy, follows its resize and 
       host.style.setProperty('--first-copy-height', '900px')
       await settle()
       const retired = snapshot()
-      return { initial, grown, shifted, shrunk, resized, retired, replaced }
+      return { initial, grown, fractionallyGrown, shifted, shrunk, resized, retired, replaced }
     } finally { carousel.destroy(); host.remove() }
   })
   const assertContained = frame => {
@@ -175,10 +178,12 @@ test('custom loop height contains a visible narrow copy, follows its resize and 
   }
   assertContained(result.initial)
   expect(result.initial.height).toBe(Math.max(...result.initial.slots.filter(slot => slot.visible).map(slot => slot.height)))
-  expect(result.grown.height).toBe(600)
+  expect(result.grown.height).toBe(600.25)
   assertContained(result.grown)
+  expect(result.fractionallyGrown.height).toBe(600.375)
+  assertContained(result.fractionallyGrown)
   expect(result.shifted.index).toBe(1)
-  expect(result.shifted.height).toBe(600)
+  expect(result.shifted.height).toBe(600.375)
   assertContained(result.shifted)
   expect(result.shrunk.height).toBeLessThan(600)
   assertContained(result.shrunk)
@@ -230,3 +235,85 @@ test('ordinary loop and finite custom layout keep original-driven shrink behavio
   })
   expect(results).toEqual([{ loop: true, before: 160, after: 80 }, { loop: false, before: 160, after: 80 }])
 })
+
+for (const deviceScaleFactor of [1, 4]) {
+  test(`fractional horizontal track height follows real slide boxes at DPR ${deviceScaleFactor}`, async ({ browser, baseURL }) => {
+    test.setTimeout(30000)
+    const page = await browser.newPage({ baseURL, deviceScaleFactor, viewport: { width: 800, height: 600 } })
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.route('**/__fractional_height__', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head>
+        <link rel="stylesheet" href="/styles/carousel.css">
+        <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
+        <style>body{margin:0}</style></head><body></body></html>` }))
+      await page.goto('/__fractional_height__')
+      const frames = await page.evaluate(async () => {
+        const { Carousel } = await import('/src/index.js')
+        const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame) }
+        const frames = []
+        for (const variant of ['finite-standard', 'loop-standard', 'finite-custom', 'loop-custom', 'expand', 'geometry']) {
+          for (const scale of [1, .75]) {
+            const host = document.createElement('section')
+            host.style.cssText = `width:320px;transform:scale(${scale});transform-origin:top left`
+            document.body.append(host)
+            const cards = [100.25, 99.75, 100.125].map(height => {
+              const element = document.createElement('article')
+              element.style.cssText = `height:${height}px;background:red`
+              return element
+            })
+            const options = { loop: variant.startsWith('loop'), slidesPerView: 1, gap: 0, transitionDuration: 0 }
+            if (variant.includes('custom')) options.layout = { name: 'identity', render: ({ slides }) => slides }
+            if (variant === 'expand') {
+              options.layout = 'expand'
+              host.style.setProperty('--carousel-expand-height', '100.25px')
+            }
+            if (variant === 'geometry') options.geometry = { name: 'fractional-height', measure: ({ slides, viewportSize }) => ({
+              slides: slides.map((_, index) => ({ offset: index * viewportSize, size: viewportSize })),
+            }) }
+            const carousel = new Carousel(host, cards.map(content => ({ content: () => content })), options)
+            const originals = [...host.querySelectorAll('.carousel__slide:not([data-carousel-copy])')]
+            // Exercise a different supported box model without using transformed
+            // rects as CSS height inputs. Borders and padding remain in the box.
+            if (variant === 'finite-custom') for (const slide of originals) {
+              slide.style.boxSizing = 'content-box'
+              slide.style.padding = '.125px 0 .25px'
+              slide.style.borderBlock = '1px solid red'
+            }
+            const setHeight = value => {
+              if (variant === 'expand') host.style.setProperty('--carousel-expand-height', value + 'px')
+              else cards[0].style.height = value + 'px'
+            }
+            const snapshot = phase => {
+              const area = host.querySelector('.carousel__viewport').getBoundingClientRect()
+              const boxes = originals.map(element => element.getBoundingClientRect())
+              const tallest = Math.max(...boxes.map(box => box.height))
+              const selected = boxes[0]
+              const hit = document.elementFromPoint(selected.left + 5, selected.bottom - .0625 * scale)
+              frames.push({ variant, scale, phase, viewport: area.height, tallest, index: carousel.getIndex(),
+                selectedHit: originals[0].contains(hit), selectedTallest: Math.abs(selected.height - tallest) < .001 })
+            }
+            try {
+              await settle(); snapshot('initial')
+              setHeight(100.375); await settle(); snapshot('grow')
+              setHeight(99.625); await settle(); snapshot('shrink')
+              if (variant === 'finite-custom') {
+                // Different padding, same content-box size and rounded height.
+                for (const slide of originals) slide.style.paddingBottom = '.375px'
+                await settle(); snapshot('padding-resize')
+              }
+            } finally { carousel.destroy(); host.remove() }
+          }
+        }
+        return frames
+      })
+      expect(frames).toHaveLength(38)
+      for (const frame of frames) {
+        expect(frame.viewport, JSON.stringify(frame)).toBeCloseTo(frame.tallest, 3)
+        expect(frame.index).toBe(0)
+        if (frame.selectedTallest && frame.variant !== 'expand') expect(frame.selectedHit, JSON.stringify(frame)).toBe(true)
+      }
+      expect(errors).toEqual([])
+    } finally { await page.close() }
+  })
+}

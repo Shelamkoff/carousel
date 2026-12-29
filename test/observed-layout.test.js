@@ -295,3 +295,40 @@ test('a detached zero-width custom carousel does not retain a copy before it can
   assert.equal(renderer.getTrack().style.height, '100px')
   renderer.destroy()
 })
+
+
+test('absolute track measures the fractional untransformed border box and falls back without a layout box', t => {
+  const host = new Element(); host.width = 640
+  host.ownerDocument = {
+    createElement: () => new Element(),
+    defaultView: { getComputedStyle: element => element.computed ?? {} },
+  }
+  const renderer = new TrackRenderer()
+  t.after(() => renderer.destroy())
+  renderer.build(host, slides, { slidesPerView: 1, gap: 0, loop: true })
+  const [first, second] = renderer.getSlideElements()
+  first.height = 100
+  second.height = 100
+  first.getClientRects = () => [{}]
+  second.getClientRects = () => [{}]
+  first.computed = { height: '100.25px', boxSizing: 'border-box' }
+  second.computed = { height: '97.75px', boxSizing: 'content-box',
+    paddingTop: '0.125px', paddingBottom: '0.25px', borderTopWidth: '1px', borderBottomWidth: '1px' }
+  renderer.refreshLayout()
+  assert.equal(renderer.getTrack().style.height, '100.25px')
+  second.computed.height = '98px'
+  observe(); frame()
+  assert.equal(renderer.getTrack().style.height, '100.375px')
+  second.getClientRects = () => []
+  second.computed.height = '999px'
+  first.computed.height = '99.75px'
+  observe(); frame()
+  assert.equal(renderer.getTrack().style.height, '100px')
+  second.height = 60
+  observe(); frame()
+  assert.equal(renderer.getTrack().style.height, '99.75px')
+  first.computed.height = 'auto'
+  first.height = 80
+  observe(); frame()
+  assert.equal(renderer.getTrack().style.height, '80px')
+})
