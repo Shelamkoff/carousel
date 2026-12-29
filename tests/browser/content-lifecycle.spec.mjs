@@ -162,3 +162,23 @@ test('targeted renderer updates preserve unrelated originals and copies without 
     target: { original: 'Changed', copy: 'Changed', height: '200px' }, cleared: true, loaded: true,
     renders: [1, 1, 1], replacementRenders: 2, sameWrappers: true })
 })
+
+test('lazyload renders and observes the replacement collection during installation', async ({ page }) => {
+  const selected = await page.evaluate(async () => {
+    const { Carousel, createLazyLoad } = await import('/dist/src/index.js')
+    const host = document.createElement('div')
+    host.style.width = '200px'
+    document.body.append(host)
+    const carousel = new Carousel(host, [{ id: 'initial', lazy: true, content() {
+      carousel.setSlides([
+        { id: 'selected', lazy: true, content: '<article>Selected replacement</article>' },
+        { id: 'neighbor', lazy: true, content: '<article>Observed neighbor</article>' },
+      ])
+      return document.createElement('aside')
+    } }], { loop: false })
+    carousel.use(createLazyLoad({ preload: 0, rootMargin: '400px' }))
+    return carousel.getSlideElement(0).textContent
+  })
+  expect(selected).toBe('Selected replacement')
+  await expect(page.getByText('Observed neighbor')).toHaveCount(1)
+})

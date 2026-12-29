@@ -745,6 +745,7 @@ test('synchronous observation stops iterating if the first lazy slide destroys i
   const plugin = createLazyLoad({ preload: 0 })
   const slides = [0, 1].map(index => ({ dataset: { index: String(index) }, classList: { add() {} } }))
   const observed = []
+  let destroyed = false
   class Observer {
     constructor(callback) { this.callback = callback }
     observe(target) { observed.push(target); this.callback([{ target, isIntersecting: true }]) }
@@ -756,8 +757,15 @@ test('synchronous observation stops iterating if the first lazy slide destroys i
     getSlides: () => slides.map(() => ({ lazy: true })), getSlide: () => ({ lazy: true }),
     getSlideElements: () => slides, getSlideElement: index => slides[index],
     renderSlide: () => true,
-    on() { assert.fail('listener registered after destroy') },
-    emit(type) { if (type === 'slide:lazyload') plugin.destroy() },
+    on() {
+      assert.equal(destroyed, false, 'listener registered after destroy')
+      return () => {}
+    },
+    emit(type) {
+      if (type !== 'slide:lazyload') return
+      destroyed = true
+      plugin.destroy()
+    },
   })
   plugin.install(context)
   assert.deepEqual(observed, [slides[0]])

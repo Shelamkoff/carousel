@@ -180,12 +180,7 @@ export function createLazyLoad(options = {}) {
       )
       observer = installedObserver
 
-      observeLazySlides()
-      if (observer !== installedObserver) return
-      preloadAdjacent()
-      // Initial rendering can synchronously destroy or replace this plugin.
-      if (observer !== installedObserver) return
-
+      // Both observation and preload can synchronously replace the collection.
       unsubs.push(
         // Effects and distant jumps must start with rendered target content.
         context.on('slide:beforeChange', ({ toIndex }) => preloadAdjacent(toIndex, true)),
@@ -196,6 +191,9 @@ export function createLazyLoad(options = {}) {
           preloadAdjacent()
         }),
       )
+
+      observeLazySlides()
+      if (observer === installedObserver) preloadAdjacent()
     },
 
     destroy() {

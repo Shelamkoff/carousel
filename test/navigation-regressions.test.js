@@ -2737,3 +2737,37 @@ test('surface navigation uses inert snapshots and restores live content on finis
     assert.deepEqual(errors, [])
   } finally { carousel.destroy() }
 })
+
+test('initial lazy rendering follows a collection replacement made by the selected factory', t => {
+  let intersect
+  const original = globalThis.IntersectionObserver
+  t.after(() => { globalThis.IntersectionObserver = original })
+  globalThis.IntersectionObserver = class {
+    targets = new Set()
+    constructor(callback) {
+      intersect = element => {
+        if (this.targets.has(element)) callback([{ target: element, isIntersecting: true }])
+      }
+    }
+    observe(element) { this.targets.add(element) }
+    unobserve(element) { this.targets.delete(element) }
+    disconnect() { this.targets.clear() }
+  }
+
+  const { carousel } = mount(100, 1, { loop: false })
+  t.after(() => carousel.destroy())
+  carousel.setSlides([{ id: 'initial', lazy: true, content() {
+    carousel.setSlides([
+      { id: 'selected', lazy: true, content: 'New selection' },
+      { id: 'neighbor', lazy: true, content: 'New neighbor' },
+    ])
+    return 'Obsolete'
+  } }])
+
+  carousel.use(createLazyLoad({ preload: 0 }))
+  assert.equal(carousel.getSlideElement(0).innerHTML, 'New selection')
+  const neighbor = carousel.getSlideElement(1)
+  assert.equal(neighbor.innerHTML, '')
+  intersect(neighbor)
+  assert.equal(neighbor.innerHTML, 'New neighbor')
+})
