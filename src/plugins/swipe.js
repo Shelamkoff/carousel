@@ -40,6 +40,7 @@ export function createSwipe(options = {}) {
   let previousTouchAction = ''
   let dragging = false
   let trackMoved = false
+  let interruptedSnap = false
   let suppressClick = false
   let directionDecided = false
   let cachedLoop = false
@@ -107,6 +108,11 @@ export function createSwipe(options = {}) {
         if (context.getSlideCount() === 0) return
 
         // Settle a deferred resize before capturing gesture coordinates.
+        // An unclaimed pointer press should not turn a continuous or
+        // already-idle position into a logical snap. A retired navigation
+        // animation still needs its usual settling behavior on release.
+        const phase = context.getRenderState?.()?.phase
+        interruptedSnap = phase === undefined || phase === 'animation' || phase === 'drag'
         context.stopAnimation()
         if (!viewport || context.getViewport() !== viewport || context.getSlideCount() === 0) return
         startPosition = context.getPosition()
@@ -179,7 +185,7 @@ export function createSwipe(options = {}) {
 
         cachedPointerId = -1
         if (!trackMoved) {
-          context.snapBack(startIndex)
+          if (interruptedSnap) context.snapBack(startIndex)
           return
         }
         suppressClick = true

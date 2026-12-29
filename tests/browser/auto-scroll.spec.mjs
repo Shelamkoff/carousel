@@ -301,3 +301,20 @@ test('uninstalling swipe during a drag lets continuous scrolling resume on relea
   await page.clock.runFor(250)
   expect(await read(page)).toMatchObject({ running: true, phase: 'scroll' })
 })
+
+for (const swipeFirst of [true, false]) {
+  for (const transitionDuration of [0, 400]) {
+    test(`stationary tap preserves fractional scrolling (swipeFirst=${swipeFirst}, duration=${transitionDuration})`, async ({ page }) => {
+      await mount(page, { swipe: true, swipeFirst, options: { transitionDuration } })
+      await page.clock.runFor(250)
+      const position = (await read(page)).position
+      expect(position).toBeGreaterThan(0)
+      const bounds = await page.locator('.carousel__viewport').boundingBox()
+      await page.mouse.click(bounds.x + 120, bounds.y + 5)
+      expect((await read(page)).position).toBe(position)
+      await page.clock.runFor(250)
+      expect(await read(page)).toMatchObject({ running: true, phase: 'scroll' })
+      expect((await read(page)).position).toBeGreaterThan(position)
+    })
+  }
+}

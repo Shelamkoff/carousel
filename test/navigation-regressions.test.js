@@ -2794,3 +2794,25 @@ test('removing swipe mid-drag releases motion for requested continuous scrolling
   frame(16)
   assert.ok(carousel.getRenderState().position > position)
 })
+
+test('stationary tap preserves fractional continuous scrolling in both plugin orders', async t => {
+  for (const swipeFirst of [true, false]) {
+    const scroll = createAutoScroll({ speed: 500, pauseOnInteraction: false })
+    const swipe = createSwipe()
+    const { carousel, viewport } = mount(400, 4, {
+      loop: false, transitionDuration: 0, plugins: swipeFirst ? [swipe, scroll] : [scroll, swipe],
+    })
+    t.after(() => carousel.destroy())
+    frame(100)
+    frame(100)
+    const held = carousel.getRenderState().position
+    assert.ok(held > 0 && held < 200)
+    const pointer = { pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientX: 100, clientY: 0 }
+    viewport.dispatchEvent({ ...pointer, type: 'pointerdown' })
+    window.dispatchEvent({ ...pointer, type: 'pointerup' })
+    assert.equal(carousel.getRenderState().position, held)
+    await Promise.resolve()
+    assert.equal(scroll.getState().running, true)
+    carousel.destroy()
+  }
+})
