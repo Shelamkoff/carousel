@@ -796,3 +796,30 @@ test('only losing the active viewport capture interrupts a swipe', () => {
     assert.deepEqual(moves, [60, ['snap', 0], 60, ['go', 1]])
   } finally { plugin.destroy() }
 })
+
+test('destroy during lazy observation clears a registration completed by a synchronous polyfill', () => {
+  const plugin = createLazyLoad({ preload: 0 })
+  const slide = { dataset: { index: '0' }, classList: { add() {} } }
+  const registered = new Set()
+  class Observer {
+    constructor(callback) { this.callback = callback }
+    observe(target) {
+      this.callback([{ target, isIntersecting: true }])
+      registered.add(target)
+    }
+    disconnect() { registered.clear() }
+  }
+  const context = eventContext({
+    getViewport: () => ({ ownerDocument: { defaultView: { IntersectionObserver: Observer } } }),
+    getSlides: () => [{ lazy: true }],
+    getSlide: () => ({ lazy: true }),
+    getSlideElements: () => [slide],
+    getSlideElement: () => slide,
+    renderSlide: () => true,
+    emit(type) { if (type === 'slide:lazyload') plugin.destroy() },
+  })
+  try {
+    plugin.install(context)
+    assert.equal(registered.size, 0)
+  } finally { plugin.destroy() }
+})

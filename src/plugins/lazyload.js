@@ -141,7 +141,12 @@ export function createLazyLoad(options = {}) {
       if (el.dataset.clone === 'true') continue
       const idx = parseInt(el.dataset.index ?? '-1', 10)
       if (idx < 0 || idx >= slides.length || !slides[idx].lazy) continue
-      installedObserver.observe(el)
+      try {
+        installedObserver.observe(el)
+      } finally {
+        // A synchronous polyfill can finish observing after destroy().
+        if (observer !== installedObserver) installedObserver.disconnect()
+      }
     }
   }
 
