@@ -99,9 +99,11 @@ export function createArrows(options = {}) {
     destroy() {
       unsubs.forEach(fn => fn())
       unsubs = []
+      // Retire the shared viewport marker before disconnecting custom
+      // arrow content: its callbacks may install a new arrows owner.
+      if (hideOnIdle) viewport?.classList.remove('carousel__viewport--arrows-on-hover')
       prevBtn?.remove()
       nextBtn?.remove()
-      if (hideOnIdle) viewport?.classList.remove('carousel__viewport--arrows-on-hover')
       prevBtn = null
       nextBtn = null
       viewport = null

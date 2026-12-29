@@ -3181,3 +3181,38 @@ test('vertical fade still freezes the measured viewport without querying horizon
     assert.equal(carousel.getIndex(), 1)
   } finally { carousel.destroy() }
 })
+
+test('retiring arrows cannot remove replacement hover policy during synchronous button cleanup', () => {
+  for (const priorHide of [false, true]) for (const replacementHide of [false, true]) {
+    for (const direction of ['prev', 'next']) {
+      const prior = createArrows({ hideOnIdle: priorHide, hideOnEdge: false,
+        prevHTML: direction === 'prev' ? '<replacement-arrow></replacement-arrow>' : 'Previous',
+        nextHTML: direction === 'next' ? '<replacement-arrow></replacement-arrow>' : 'Next' })
+      const { carousel, viewport } = mount(300, 3, { plugins: [prior], transitionDuration: 0 })
+      const removed = viewport.querySelector('.carousel__arrow--' + direction)
+      const oldButtons = viewport.children.slice(1)
+      const originalRemove = removed.remove.bind(removed)
+      const replacement = createArrows({ hideOnIdle: replacementHide, hideOnEdge: false,
+        prevHTML: 'Previous', nextHTML: 'Next' })
+      let disconnected = 0
+      removed.remove = () => {
+        originalRemove()
+        if (++disconnected === 1) carousel.use(replacement)
+      }
+      try {
+        assert.equal(carousel.unuse('arrows'), true)
+        assert.equal(disconnected, 1)
+        assert.equal(carousel.getPlugin('arrows'), replacement)
+        assert.equal(viewport.classList.contains('carousel__viewport--arrows-on-hover'), replacementHide,
+          JSON.stringify({ priorHide, replacementHide, direction }))
+        assert.ok(oldButtons.every(button => button.parentNode === null))
+        assert.equal(viewport.children.length, 3)
+        viewport.querySelector('.carousel__arrow--next').dispatchEvent({ type: 'click' })
+        assert.equal(carousel.getIndex(), 1)
+        assert.equal(carousel.unuse('arrows'), true)
+        assert.equal(viewport.classList.contains('carousel__viewport--arrows-on-hover'), false)
+        assert.equal(viewport.children.length, 1)
+      } finally { carousel.destroy() }
+    }
+  }
+})

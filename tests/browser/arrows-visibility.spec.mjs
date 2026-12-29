@@ -401,3 +401,97 @@ test('reduced motion makes both hiding and revealing immediate despite a long th
   })))
   expect(motion).toEqual([{ duration: '0s', running: false }, { duration: '0s', running: false }])
 })
+
+test('replacement arrows retain their own hover policy during custom arrow disconnection', async ({ page }) => {
+  test.setTimeout(30000)
+  await openFixture(page, '.arrows-host{--carousel-control-duration:0ms}')
+  let sequence = 0
+  for (const priorHide of [false, true]) for (const replacementHide of [false, true]) {
+    for (const direction of ['prev', 'next']) {
+      const id = 'gallery'
+      await page.mouse.move(4, 4)
+      const installed = await page.evaluate(async ({ priorHide, replacementHide, direction, sequence, id }) => {
+        const { Carousel, createArrows } = await import('/src/index.js')
+        const host = document.createElement('section')
+        host.id = id
+        host.className = 'arrows-host'
+        document.querySelector('#fixtures').append(host)
+        let carousel, context, replacement, armed = false, disconnected = 0
+        const tag = 'replacement-arrow-' + sequence
+        customElements.define(tag, class extends HTMLElement {
+          disconnectedCallback() {
+            if (!armed) return
+            armed = false
+            disconnected++
+            replacement = createArrows({ hideOnIdle: replacementHide, hideOnEdge: false })
+            carousel.use(replacement)
+          }
+        })
+        const prior = createArrows({ hideOnIdle: priorHide, hideOnEdge: false,
+          [direction + 'HTML']: `<${tag}></${tag}>` })
+        carousel = new Carousel(host, [1, 2, 3].map(index => ({ content: `<article>Slide ${index}</article>` })), {
+          loop: true, transitionDuration: 0,
+          plugins: [prior, { name: 'arrows-probe', install(ctx) { context = ctx } }],
+        })
+        window.arrowFixtures ??= {}
+        window.arrowFixtures[id] = { carousel, context, host, prior }
+        const viewport = context.getViewport()
+        const previousButtons = [...viewport.querySelectorAll('.carousel__arrow')]
+        armed = true
+        const removed = carousel.unuse('arrows')
+        const marker = viewport.classList.contains('carousel__viewport--arrows-on-hover')
+        return { removed, disconnected, marker, owner: carousel.getPlugin('arrows') === replacement,
+          oldRetired: previousButtons.every(button => !button.isConnected),
+          count: viewport.querySelectorAll('.carousel__arrow').length }
+      }, { priorHide, replacementHide, direction, sequence: sequence++, id })
+      expect(installed).toEqual({ removed: true, disconnected: 1, marker: replacementHide,
+        owner: true, oldRetired: true, count: 2 })
+      const gallery = controls(page)
+      if (replacementHide) await expectWithdrawn(page)
+      else await expectRevealed(page)
+      await gallery.viewport.hover()
+      await expectRevealed(page)
+      await gallery.next.click()
+      await expectIndex(page, 1)
+      await page.mouse.move(4, 4)
+      if (replacementHide) await expectWithdrawn(page)
+      else await expectRevealed(page)
+
+      // Actual keyboard focus must reveal the replacement controls and
+      // navigation must stay on the new owner without native viewport scroll.
+      await page.locator('#before').focus()
+      await page.keyboard.press('Tab')
+      await expect(gallery.prev).toBeFocused()
+      await expectRevealed(page)
+      await page.keyboard.press('Tab')
+      await expect(gallery.next).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expectIndex(page, 2)
+      expect((await state(page)).scrollLeft).toBe(0)
+      await page.keyboard.press('Tab')
+      await expect(page.locator('#after')).toBeFocused()
+      if (replacementHide) await expectWithdrawn(page)
+      else await expectRevealed(page)
+
+      const retired = await page.evaluate(id => {
+        const { carousel, context, prior } = window.arrowFixtures[id]
+        const viewport = context.getViewport()
+        carousel.unuse('arrows')
+        const removed = { marker: viewport.classList.contains('carousel__viewport--arrows-on-hover'),
+          count: viewport.querySelectorAll('.carousel__arrow').length }
+        carousel.use(prior)
+        const remounted = { marker: viewport.classList.contains('carousel__viewport--arrows-on-hover'),
+          count: viewport.querySelectorAll('.carousel__arrow').length, owner: carousel.getPlugin('arrows') === prior }
+        return { removed, remounted }
+      }, id)
+      expect(retired).toEqual({ removed: { marker: false, count: 0 },
+        remounted: { marker: priorHide, count: 2, owner: true } })
+      await page.evaluate(id => {
+        const fixture = window.arrowFixtures[id]
+        fixture.carousel.destroy()
+        fixture.host.remove()
+        delete window.arrowFixtures[id]
+      }, id)
+    }
+  }
+})
