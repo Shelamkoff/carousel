@@ -73,6 +73,7 @@ export function createControls(options = {}) {
   let eventWindow = null
   let state = null
   let revision = 0
+  let counterGeneration = 0
   let previousPercent = null
   let onClick = null
   let reconcileQueued = false
@@ -151,6 +152,7 @@ export function createControls(options = {}) {
     if (!ctx || !counter) return
     const owner = ctx
     const version = revision
+    const generation = ++counterGeneration
     const total = ctx.getSlideCount()
     const current = total === 0 ? 0 : Math.min(total, ctx.getIndex() + 1)
     const fallback = `${current} / ${total}`
@@ -161,7 +163,8 @@ export function createControls(options = {}) {
         if (typeof formatted === 'string') text = formatted
       } catch { /* A display formatter must not interrupt navigation. */ }
     }
-    if (ctx !== owner || version !== revision) return
+    // A formatter may synchronously change the collection and render again.
+    if (ctx !== owner || version !== revision || generation !== counterGeneration) return
     counter.textContent = text
     counter.setAttribute('aria-label', `${settings.labels.counter} ${fallback}`)
   }

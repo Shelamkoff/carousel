@@ -648,3 +648,20 @@ test('secondary and consumed pointer presses leave the autoplay deadline intact'
   env.viewport.dispatch('pointerdown', { pointerId: 6, button: 0 })
   assert.equal(autoplay.isActive(), false)
 })
+
+test('counter does not overwrite the latest presentation after formatter changes the collection', t => {
+  const env = environment(t)
+  const controls = env.install(createControls())
+  const counter = env.byClass('carousel__counter')
+  let replaced = false
+  controls.update({ formatCounter(current, total) {
+    if (!replaced) {
+      replaced = true
+      env.setCount(5)
+      env.context.emit('resize')
+    }
+    return `${current}/${total}`
+  } })
+  assert.equal(counter.textContent, '1/5')
+  assert.equal(counter.getAttribute('aria-label'), 'Slide 1 / 5')
+})
