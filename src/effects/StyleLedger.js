@@ -4,7 +4,7 @@ const properties = new WeakMap()
 const read = (element, name) => ({
   value: element.style.getPropertyValue(name), priority: element.style.getPropertyPriority(name),
 })
-const equal = (a, b) => a.value === b.value && a.priority === b.priority
+const equal = (a, b) => b !== null && a.value === b.value && a.priority === b.priority
 function write(element, name, value) {
   if (value.value) element.style.setProperty(name, value.value, value.priority)
   else element.style.removeProperty(name)
@@ -52,10 +52,13 @@ export class StyleLedger {
     if (equal(current, entry.applied)) {
       const next = entry.owners.get(entry.topOwner) ?? entry.initial
       if (!equal(current, next)) write(element, name, next)
+      entry.applied = read(element, name)
     } else {
+      // The application owns the current value until another effect frame
+      // actually writes. Later teardown-only operations must leave it alone.
       entry.initial = current
+      entry.applied = null
     }
-    entry.applied = read(element, name)
     if (!entry.owners.size) map.delete(name)
     if (!map.size) properties.delete(element)
   }
