@@ -2957,3 +2957,106 @@ test('focus inside oversized geometry moves the physical viewport without select
   }
   t.after(() => { document.activeElement = document.body })
 })
+
+
+for (const kind of ['cover', 'surfaces']) {
+  for (const scenario of [
+    { order: 'observer-first', target: 2, elapsed: 50, current: 0, expected: 2, position: 400 },
+    { order: 'media-first', target: 2, elapsed: 50, current: 0, expected: 2, position: 400 },
+    { order: 'media-first', target: 4, elapsed: 50, current: 0, expected: 3, position: 440 },
+    { order: 'media-first', target: 2, elapsed: 160, current: 2, expected: 2, position: 400 },
+  ]) {
+    const { order, target, elapsed, current, expected, position } = scenario
+    test(`responsive breakpoint and viewport resize order settle the same decorative destination: ${kind}, ${order}, target ${target}, time ${elapsed}`, async () => {
+      const matchMedia = window.matchMedia
+      try {
+        let matches = false
+        const mediaListeners = new Set()
+        window.matchMedia = query => query.includes('min-width') ? {
+          get matches() { return matches },
+          addEventListener(type, cb) { if (type === 'change') mediaListeners.add(cb) },
+          removeEventListener(type, cb) { if (type === 'change') mediaListeners.delete(cb) },
+        } : { matches: false, addEventListener() {}, removeEventListener() {} }
+
+        const frames = []
+        let destroyed = 0
+        const create = () => ({ render(progress) { frames.push(progress) }, destroy() { destroyed++ } })
+        const transition = kind === 'cover'
+          ? { name: 'responsive-cover', create }
+          : { kind: 'surfaces', name: 'responsive-surfaces', commitAt: .75, createSurfaces: create }
+        const { carousel, host, viewport } = mount(280, 5, {
+          transition, transitionDuration: 200, breakpoints: { 500: { slidesPerView: 2.8 } },
+        })
+        viewport.ownerDocument = document
+        try {
+          const events = []
+          carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+          carousel.on('slide:change', ({ index, prevIndex }) => events.push(['change', prevIndex, index]))
+          carousel.on('motion:idle', ({ index, reason }) => events.push(['idle', index, reason]))
+          carousel.goTo(target)
+          frame(elapsed)
+          assert.equal(carousel.getIndex(), current, 'position at the transition phase before resize')
+          assert.equal(viewport.querySelector('.carousel__transition') !== null, true)
+          host.width = 560
+          matches = true
+          const media = () => { for (const listener of [...mediaListeners]) listener({ matches }) }
+          const observer = () => { ResizeObserver.flush(); frame(16) }
+          if (order === 'media-first') { media(); observer() }
+          else { observer(); media() }
+          assert.equal(carousel.getIndex(), expected, kind + ':' + order)
+          assert.ok(Math.abs(carousel.getRenderState().position - position) < 1e-8)
+          assert.equal(carousel.getRenderState().phase, 'idle')
+          assert.equal(viewport.querySelector('.carousel__transition'), null)
+          assert.equal(destroyed, 1)
+          const rendered = frames.length
+          frame(300)
+          await Promise.resolve()
+          assert.equal(frames.length, rendered, 'retired transition rendered again')
+          assert.deepEqual(events, [['end', expected], ['change', 0, expected], ['idle', expected, 'complete']])
+        } finally { carousel.destroy() }
+      } finally { window.matchMedia = matchMedia }
+    })
+  }
+}
+
+
+test('decorative transition cleanup can supersede breakpoint settlement with an explicit update', async () => {
+  const matchMedia = window.matchMedia
+  let matches = false
+  const listeners = new Set()
+  window.matchMedia = query => query.includes('min-width') ? {
+    get matches() { return matches },
+    addEventListener(type, cb) { if (type === 'change') listeners.add(cb) },
+    removeEventListener(type, cb) { if (type === 'change') listeners.delete(cb) },
+  } : { matches: false, addEventListener() {}, removeEventListener() {} }
+
+  let carousel, destroyed = 0
+  try {
+    const mounted = mount(280, 5, {
+      transitionDuration: 200, breakpoints: { 500: { slidesPerView: 2.8 } },
+      transition: { name: 'responsive-cleanup', create() {
+        return { render() {}, destroy() { destroyed++; carousel.update({ gap: 12 }) } }
+      } },
+    })
+    carousel = mounted.carousel
+    const events = []
+    carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+    carousel.on('slide:change', ({ index }) => events.push(['change', index]))
+    carousel.on('motion:idle', ({ index, reason }) => events.push(['idle', index, reason]))
+    carousel.goTo(2)
+    frame(50)
+    assert.equal(carousel.getIndex(), 0)
+    mounted.host.width = 560
+    matches = true
+    for (const listener of [...listeners]) listener({ matches })
+    ResizeObserver.flush()
+    frame(16)
+    frame(300)
+    await Promise.resolve()
+    assert.equal(carousel.getIndex(), 0, 'cleanup update owns cancellation at the rendered index')
+    assert.equal(carousel.getRenderState().position, 0)
+    assert.equal(mounted.host.children[0].style['--carousel-gap'], '12px')
+    assert.equal(destroyed, 1)
+    assert.deepEqual(events, [['idle', 0, 'cancel']])
+  } finally { carousel?.destroy(); window.matchMedia = matchMedia }
+})

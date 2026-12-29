@@ -433,13 +433,20 @@ export class Carousel {
   }
 
   #handleBreakpointChange() {
-    const oldIdx = this.#collectionIndex()
+    // Breakpoint and ResizeObserver notifications describe the same resize.
+    // If the breakpoint arrives first, settle an active decorative transition
+    // to its pending destination just as the viewport resize path does.
+    const settlingTransition = this.#animating && this.#viewportTransition !== null
+    const oldIdx = settlingTransition ? this.#selectedIndex : this.#collectionIndex()
     const logical = this.#scrollMotion ? this.#geometry.logicalPosition(this.#position, !!this.#loop) : null
-    const selection = this.#beginCollectionSelection(oldIdx)
+    // Do not publish the pending destination to a transition cleanup that
+    // explicitly supersedes this resize with its own carousel update.
+    let selection = settlingTransition ? null : this.#beginCollectionSelection(oldIdx)
     try {
       this.#dispatchEvents(() => {
         const epoch = this.#stopAllAnimations()
         if (this.#destroyed || this.#navigationEpoch !== epoch) return
+        if (settlingTransition) selection = this.#beginCollectionSelection(oldIdx)
         this.#pendingResize = false
         this.#pendingResizeStep = null
         this.#resolvedOptions = validateResolvedOptions(this.#breakpointManager.resolve())
@@ -456,6 +463,7 @@ export class Carousel {
         this.#selectedIndex = this.getIndex()
         this.#rebuilding = false
         this.#events.emit('resize', { slidesPerView: opts.slidesPerView ?? 1 })
+        if (settlingTransition && !this.#destroyed && this.#navigationEpoch === epoch) this.#onAnimationComplete()
       }, true)
     } finally { this.#endCollectionSelection(selection) }
   }
