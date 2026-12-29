@@ -327,3 +327,64 @@ test('formatter-triggered collection replacement leaves the latest counter and a
   await expect(counter).toHaveText('1/5')
   await expect(counter).toHaveAttribute('aria-label', 'Slide 1 / 5')
 })
+
+for (const treeMode of ['light', 'open', 'closed']) for (const fallback of [false, true]) {
+  test(`moving live autoplay controls retains keyboard focus and the countdown (${treeMode}, ${fallback ? 'fallback' : 'native'} move)`, async ({ page }) => {
+    await page.evaluate(async ({ treeMode, fallback }) => {
+      const { Carousel, createAutoplay, createControls } = await import('/src/index.js')
+      const wrapper = document.querySelector('#controls-host')
+      const tree = treeMode === 'light' ? wrapper : wrapper.attachShadow({ mode: treeMode })
+      if (treeMode !== 'light') {
+        const stylesheet = document.createElement('link')
+        stylesheet.rel = 'stylesheet'
+        stylesheet.href = '/styles/carousel.css'
+        tree.appendChild(stylesheet)
+      }
+      const host = tree.appendChild(document.createElement('div'))
+      host.style.width = '500px'
+      const autoplay = createAutoplay({ interval: 1000, pauseOnHover: false, pauseOnFocus: true, pauseOnInteraction: false })
+      const controls = createControls({ position: 'below' })
+      const carousel = new Carousel(host, ['First', 'Second', 'Third'].map(content => ({ content })), {
+        loop: true, transitionDuration: 0, plugins: [autoplay, controls],
+      })
+      const button = host.querySelector('.carousel__play-pause')
+      const group = host.querySelector('.carousel__controls')
+      const root = group.parentElement
+      const viewport = host.querySelector('.carousel__viewport')
+      if (fallback) for (const parent of [root, viewport]) Object.defineProperty(parent, 'moveBefore', { value: undefined })
+      window.controlsFixture = { carousel, autoplay, controls, host, button, group, root, viewport }
+    }, { treeMode, fallback })
+    const inspect = () => page.evaluate(() => {
+      const { carousel, autoplay, host, button, group, root, viewport } = window.controlsFixture
+      return { same: host.querySelector('.carousel__play-pause') === button,
+        focused: button.getRootNode().activeElement === button,
+        outside: document.activeElement === document.querySelector('#outside-control'),
+        position: group.parentElement === root ? 'below' : group.parentElement === viewport ? 'overlay' : 'unknown',
+        index: carousel.getIndex(), ...autoplay.getState() }
+    })
+    await page.clock.runFor(250)
+    await page.evaluate(() => window.controlsFixture.button.focus())
+    const before = await inspect()
+    expect(before).toMatchObject({ focused: true, same: true, position: 'below', active: true, paused: true, running: false, index: 0 })
+    expect(before.remaining).toBeLessThan(1000)
+    for (const position of ['overlay', 'below']) {
+      await page.evaluate(position => window.controlsFixture.controls.update({ position }), position)
+      expect(await inspect()).toMatchObject({ focused: true, same: true, position, active: true, paused: true,
+        running: false, index: 0, remaining: before.remaining })
+      await page.clock.runFor(1100)
+      expect(await inspect()).toMatchObject({ focused: true, same: true, index: 0, remaining: before.remaining, paused: true, running: false })
+    }
+    if (fallback) {
+      // A host can intentionally place focus elsewhere during native blur.
+      // Reparenting must never pull it back to the carousel.
+      await page.evaluate(() => {
+        const { button, controls } = window.controlsFixture
+        button.addEventListener('blur', () => document.querySelector('#outside-control').focus(), { once: true })
+        controls.update({ position: 'overlay' })
+      })
+      expect(await inspect()).toMatchObject({ focused: false, outside: true, same: true, position: 'overlay', paused: false, running: true })
+    } else await page.evaluate(() => document.querySelector('#outside-control').focus())
+    await page.clock.runFor(before.remaining + 1)
+    expect(await inspect()).toMatchObject({ focused: false, outside: true, index: 1, same: true })
+  })
+}

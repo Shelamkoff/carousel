@@ -61,7 +61,13 @@ function environment(t, configuration = {}) {
       },
       setAttribute(name, value) { attrs.set(name, String(value)); if (name === 'class') node.className = String(value) },
       getAttribute(name) { return attrs.get(name) ?? null },
-      appendChild(child) { child.remove(); node.children.push(child); child.parentNode = node; return child },
+      insertBefore(child, reference) {
+        child.remove()
+        const index = reference === null ? node.children.length : node.children.indexOf(reference)
+        if (index < 0) throw new Error('Reference is not a child')
+        node.children.splice(index, 0, child); child.parentNode = node; return child
+      },
+      appendChild(child) { return node.insertBefore(child, null) },
       replaceChildren(...children) { [...node.children].forEach(child => child.remove()); children.forEach(child => node.appendChild(child)) },
       remove() {
         if (node.parentNode) node.parentNode.children.splice(node.parentNode.children.indexOf(node), 1)

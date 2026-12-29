@@ -1,4 +1,5 @@
 import { canNavigate } from './navigation.js'
+import { moveElement } from '../dom.js'
 
 const DEFAULT_LABELS = {
   play: 'Play autoplay',
@@ -200,8 +201,16 @@ export function createControls(options = {}) {
     const document = container.ownerDocument
     container.className = 'carousel__controls' + (settings.position === 'overlay' ? ' carousel__controls--overlay' : '')
     container.setAttribute('aria-label', settings.labels.controls)
+    const owner = ctx
+    const version = revision
     const parent = settings.position === 'overlay' ? ctx.getViewport() : ctx.getRoot()
-    if (parent && container.parentNode !== parent) parent.appendChild(container)
+    if (parent && container.parentNode !== parent) {
+      // Moving an existing focused playback button must not resume autoplay
+      // or lose keyboard focus simply because its presentation changed.
+      if (container.parentNode) moveElement(parent, container)
+      else parent.appendChild(container)
+      if (ctx !== owner || revision !== version) return
+    }
     progress.setAttribute('aria-label', settings.labels.progress)
     if (settings.progress && progressKind !== settings.progress) {
       progressKind = settings.progress
