@@ -587,3 +587,54 @@ test('parallax retires a superseded frame but finishes wrapping its retained sib
     for (const [index, slide] of slides.entries()) assert.deepEqual(slide.children, children[index])
   }
 })
+
+test('unclaimed cross-axis gestures and cancellation retain the current non-snapping position', () => {
+  for (const phase of ['idle', 'scroll']) {
+    for (const reason of ['cross-axis', 'pointercancel', 'blur', 'hidden', 'missed-release']) {
+      const { context, viewport, state, pointer, eventWindow } = fixture()
+      const document = Object.assign(new EventTarget(), viewport.ownerDocument)
+      viewport.ownerDocument = document
+      context.getRenderState = () => ({ phase })
+      state.position = 37
+      const swipe = createSwipe({ mouse: true })
+      const mouse = { pointerType: 'mouse', buttons: 1 }
+      swipe.install(context)
+      try {
+        pointer('pointerdown', 200, 250, mouse)
+        if (reason === 'cross-axis') {
+          assert.equal(pointer('pointermove', 150, 249, mouse).defaultPrevented, false)
+        } else if (reason === 'pointercancel') pointer('pointercancel', 200, 250, mouse)
+        else if (reason === 'blur') eventWindow.dispatchEvent(new Event('blur'))
+        else if (reason === 'hidden') {
+          document.hidden = true
+          document.dispatchEvent(new Event('visibilitychange'))
+        } else pointer('pointermove', 200, 249, { ...mouse, buttons: 0 })
+        pointer('pointerup', 200, 250, { ...mouse, buttons: 0 })
+        assert.equal(state.position, 37, phase + ' / ' + reason)
+        assert.deepEqual(state.moves, [], phase + ' / ' + reason)
+        assert.deepEqual(state.snaps, [], phase + ' / ' + reason)
+        assert.deepEqual(state.navigations, [], phase + ' / ' + reason)
+        assert.deepEqual(state.captures, [], phase + ' / ' + reason)
+      } finally { swipe.destroy() }
+    }
+  }
+})
+
+test('interrupted snaps and claimed-axis drags still settle when cancelled', () => {
+  for (const phase of ['idle', 'scroll', 'animation', 'drag', undefined]) {
+    for (const claimed of [false, true]) {
+      const { context, state, pointer } = fixture()
+      if (phase !== undefined) context.getRenderState = () => ({ phase })
+      const swipe = createSwipe()
+      swipe.install(context)
+      try {
+        pointer('pointerdown', 200, 250)
+        if (claimed) pointer('pointermove', 200, 190)
+        pointer('pointercancel', 200, 190)
+        const shouldSnap = claimed || phase === undefined || phase === 'animation' || phase === 'drag'
+        assert.deepEqual(state.snaps, shouldSnap ? [0] : [], phase + ' / ' + claimed)
+        assert.deepEqual(state.navigations, [])
+      } finally { swipe.destroy() }
+    }
+  }
+})

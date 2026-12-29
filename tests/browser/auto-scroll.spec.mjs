@@ -352,3 +352,53 @@ test('viewport breakpoint changes retain the fractional continuous scroll coordi
   await page.clock.runFor(100)
   expect(await read(page)).toMatchObject({ running: true, phase: 'scroll' })
 })
+
+for (const orientation of ['horizontal', 'vertical']) {
+  for (const loop of [false, true]) {
+    for (const swipeFirst of [true, false]) {
+      for (const transitionDuration of [0, 400]) {
+        for (const gesture of ['cross-axis', 'cancel-before-axis']) {
+          test(`unclaimed ${gesture} preserves fractional scrolling (${orientation}, loop=${loop}, swipeFirst=${swipeFirst}, duration=${transitionDuration})`, async ({ page }) => {
+            await mount(page, { swipe: true, swipeFirst, options: { orientation, loop, transitionDuration, viewportHeight: 360 } })
+            await page.clock.runFor(250)
+            const position = (await read(page)).position
+            expect(position).toBeGreaterThan(10)
+            const bounds = await page.locator('.carousel__viewport').boundingBox()
+            const x = bounds.x + 120
+            const y = bounds.y + 5
+            if (gesture === 'cancel-before-axis') {
+              await page.evaluate(() => {
+                const { host } = window.fixture
+                host.querySelector('.carousel__viewport').addEventListener('pointerdown', event => {
+                  window.fixture.pointerId = event.pointerId
+                }, { once: true })
+              })
+            }
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            expect(await read(page)).toMatchObject({ running: false, position })
+            if (gesture === 'cross-axis') {
+              await page.mouse.move(x + (orientation === 'vertical' ? 50 : 0), y + (orientation === 'horizontal' ? 50 : 0))
+              await page.clock.runFor(500)
+              expect(await read(page)).toMatchObject({ running: false, position })
+            } else {
+              // Cancel the real mouse's held pointer before its direction is
+              // claimed; the native browser need not physically lose focus.
+              await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', {
+                pointerId: window.fixture.pointerId, pointerType: 'mouse', isPrimary: true,
+              })))
+              expect((await read(page)).position).toBe(position)
+            }
+            await page.mouse.up()
+            await page.clock.runFor(250)
+            const after = await read(page)
+            expect(after).toMatchObject({ running: true, phase: 'scroll', index: 0 })
+            expect(after.position - position).toBeGreaterThan(18)
+            expect(after.position - position).toBeLessThan(21)
+            expect(await page.evaluate(() => window.fixture.events.filter(event => event.name.startsWith('transition:')))).toEqual([])
+          })
+        }
+      }
+    }
+  }
+}

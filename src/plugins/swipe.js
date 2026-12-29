@@ -149,8 +149,7 @@ export function createSwipe(options = {}) {
           if (Math.abs(dx) < DEAD_ZONE && Math.abs(dy) < DEAD_ZONE) return
           directionDecided = true
           if (Math.abs(crossDelta) > Math.abs(delta)) {
-            cancelDrag()
-            context.snapBack(startIndex)
+            interrupt()
             return
           }
           // Capturing on pointerdown retargets an ordinary link/button click
@@ -231,8 +230,11 @@ export function createSwipe(options = {}) {
 
       const interrupt = () => {
         if (!dragging) return
+        // Unclaimed gestures must retain the current physical coordinate.
+        // Settle only a moved track or an interrupted snap animation.
+        const needsSnap = trackMoved || interruptedSnap
         cancelDrag()
-        context.snapBack(startIndex)
+        if (needsSnap) context.snapBack(startIndex)
       }
       onCancel = e => {
         if (e.pointerId === cachedPointerId) interrupt()
