@@ -68,7 +68,12 @@ export class ViewportTransition {
   }
 
   render(progress) {
-    if (!this.#destroyed) synchronous(this.#instance.render(progress), 'transition render()')
+    if (this.#destroyed) return
+    const instance = this.#instance
+    const render = instance.render
+    // A structural renderer accessor can synchronously retire this owner.
+    if (this.#destroyed || this.#instance !== instance) return
+    synchronous(Reflect.apply(render, instance, [progress]), 'transition render()')
   }
 
   destroy() {

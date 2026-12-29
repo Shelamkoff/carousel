@@ -565,3 +565,53 @@ for (const count of [0, 2]) {
     assert.deepEqual(changes, [], 'settling the reset must not emit a navigation change')
   })
 }
+
+for (const action of ['update', 'destroy']) {
+  for (const read of [2, 3]) {
+    test(`a cover renderer retired during callable lookup (${action}, read ${read}) is not invoked`, t => {
+      const { carousel, host } = mount(t)
+      let reads = 0
+      let retired = false
+      let staleRenders = 0
+      let disposals = 0
+      let receiver = true
+      let instance
+      const transition = { name: 'accessor-cover', create() {
+        instance = {
+          get render() {
+            if (++reads === read) {
+              retired = true
+              if (action === 'update') carousel.update({ gap: 17, transition: 'slide', transitionDuration: 0 })
+              else carousel.destroy()
+            }
+            return function () {
+              receiver &&= this === instance
+              if (retired) staleRenders++
+            }
+          },
+          destroy() { receiver &&= this === instance; disposals++ },
+        }
+        return instance
+      } }
+      carousel.update({ transition })
+      const completions = []
+      const errors = []
+      carousel.on('transition:end', value => completions.push(value.index))
+      carousel.on('transition:error', value => errors.push(value.error))
+      carousel.next()
+      frame(50)
+      assert.equal(reads, read)
+      assert.equal(disposals, 1)
+      assert.equal(staleRenders, 0)
+      assert.equal(receiver, true)
+      assert.equal(host.querySelector('.carousel__transition'), null)
+      assert.deepEqual(completions, [])
+      assert.deepEqual(errors, [])
+      if (action === 'update') {
+        carousel.goTo(2)
+        assert.equal(carousel.getIndex(), 2)
+        assert.deepEqual(completions, [2])
+      }
+    })
+  }
+}

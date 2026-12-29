@@ -101,7 +101,11 @@ export class SurfaceTransition {
     if (!Number.isFinite(progress) || progress < 0 || progress > 1) {
       throw new RangeError('Carousel: surface transition progress must be between 0 and 1')
     }
-    synchronous(this.#instance.render(progress), 'surface transition render()')
+    const instance = this.#instance
+    const render = instance.render
+    // A structural renderer accessor can synchronously retire this owner.
+    if (this.#destroyed || this.#instance !== instance) return
+    synchronous(Reflect.apply(render, instance, [progress]), 'surface transition render()')
   }
 
   destroy() {
