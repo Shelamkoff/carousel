@@ -5,6 +5,7 @@ import { createSwipe } from '../src/plugins/swipe.js'
 import { createParallax } from '../src/plugins/parallax.js'
 import { createLazyLoad } from '../src/plugins/lazyload.js'
 import { createDots } from '../src/plugins/dots.js'
+import { createThumbnails } from '../src/plugins/thumbnails.js'
 import { createArrows } from '../src/plugins/arrows.js'
 import { createAutoplay } from '../src/plugins/autoplay.js'
 import { createAutoScroll } from '../src/plugins/autoScroll.js'
@@ -2836,4 +2837,30 @@ test('same-count slide replacement receives a complete autoplay interval', t => 
   assert.equal(carousel.getSlide(0).id, 'd')
   assert.equal(autoplay.getState().remaining, 1000)
   assert.deepEqual([...timers.values()].map(timer => timer.delay), [1000])
+})
+
+test('responsive navigation rebuild restores focus to the matching destination', t => {
+  const { carousel, host } = mount(400, 4, {
+    loop: false, plugins: [createDots(), createThumbnails()],
+  })
+  t.after(() => carousel.destroy())
+  const original = Element.prototype.remove
+  t.mock.method(Element.prototype, 'remove', function () {
+    if (this === document.activeElement) document.activeElement = document.body
+    return original.call(this)
+  })
+  Element.prototype.focus = function () { document.activeElement = this }
+  Element.prototype.getRootNode = () => document
+  t.after(() => {
+    delete Element.prototype.focus
+    delete Element.prototype.getRootNode
+    delete document.activeElement
+  })
+  let gap = 12
+  for (const selector of ['.carousel__dots', '.carousel__thumbnails']) {
+    const group = host.querySelector(selector)
+    group.children[1].focus()
+    carousel.update({ gap: gap++ })
+    assert.equal(document.activeElement === group.children[1], true, selector)
+  }
 })

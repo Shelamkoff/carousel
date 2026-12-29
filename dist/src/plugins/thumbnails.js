@@ -1,3 +1,5 @@
+import { captureNavigationFocus } from '../dom.js'
+
 /**
  * Thumbnails plugin — thumbnail strip for navigation.
  *
@@ -61,6 +63,7 @@ export function createThumbnails(options = {}) {
     if (!container || !ctx) return
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
+    const focus = captureNavigationFocus(container, thumbEls)
     container.replaceChildren()
     thumbEls = []
     thumbImages = []
@@ -84,6 +87,9 @@ export function createThumbnails(options = {}) {
     }
 
     updateActive()
+    if (ctx === owner && focus.index >= 0) {
+      focus.restore(thumbEls[focus.index] ?? thumbEls[ctx.getIndex()])
+    }
   }
 
   function updateActive() {

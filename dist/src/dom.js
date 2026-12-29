@@ -113,3 +113,25 @@ export function createHeldPointers() {
     },
   }
 }
+
+/** Restore focus to a regenerated navigation control only if removing its
+ * predecessor actually dropped focus, rather than a host callback moving it. */
+export function captureNavigationFocus(container, controls) {
+  const document = container.ownerDocument ?? globalThis.document
+  const root = container.getRootNode?.() ?? document
+  const focused = root?.activeElement
+  const index = controls.indexOf(focused)
+  const previousDocumentFocus = document?.activeElement
+  return {
+    index,
+    restore(replacement) {
+      if (index < 0 || !replacement) return
+      const active = root?.activeElement
+      const documentFocus = document?.activeElement
+      if ((!active || active === focused || active === document?.body)
+        && (!documentFocus || documentFocus === previousDocumentFocus || documentFocus === document?.body)) {
+        replacement.focus({ preventScroll: true })
+      }
+    },
+  }
+}

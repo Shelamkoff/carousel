@@ -185,3 +185,23 @@ test('metadata and thumbnail updates retain thumbnail nodes, focus and the activ
     changes: [{ updated: [1], fields: ['meta'] }, { updated: [1], fields: ['thumb'] }, { updated: [1], fields: ['thumb'] }],
   })
 })
+
+test('dots and thumbnail buttons preserve keyboard destination through layout changes', async ({ page }) => {
+  await page.evaluate(() => {
+    const { Carousel, createDots, createThumbnails } = window.carouselApi
+    const host = window.makeHost(400)
+    window.focusCarousel = new Carousel(host, window.slidesFor([200, 200, 200, 200]), {
+      loop: false, transitionDuration: 0, plugins: [createDots(), createThumbnails()],
+    })
+  })
+  let gap = 12
+  for (const label of ['Go to page 2', 'Go to slide 2']) {
+    const control = page.getByRole('button', { name: label })
+    await control.focus()
+    await page.evaluate(gap => window.focusCarousel.update({ gap }), gap++)
+    await expect(control).toBeFocused()
+    await page.keyboard.press('Enter')
+    expect(await page.evaluate(() => window.focusCarousel.getIndex())).toBe(1)
+  }
+  await page.evaluate(() => window.focusCarousel.destroy())
+})

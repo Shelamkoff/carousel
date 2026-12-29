@@ -1,3 +1,4 @@
+import { captureNavigationFocus } from '../dom.js'
 import { getLastSlideIndex } from '../navigation.js'
 
 /**
@@ -14,6 +15,7 @@ export function createDots(options = {}) {
   let loopAnchor = 0
   /** @type {HTMLElement[]} */
   let dotEls = []
+  let dotTargets = []
 
   const clickable = options.clickable ?? true
   if (typeof clickable !== 'boolean') throw new TypeError('Carousel dots clickable must be a boolean')
@@ -64,10 +66,13 @@ export function createDots(options = {}) {
     if (!container || !ctx) return
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
+    const focus = captureNavigationFocus(container, dotEls)
+    const previousTarget = dotTargets[focus.index]
     container.replaceChildren()
     dotEls = []
 
     const targets = getTargets()
+    dotTargets = targets
 
     for (let i = 0; i < targets.length; i++) {
       const dot = document.createElement(clickable ? 'button' : 'span')
@@ -89,6 +94,10 @@ export function createDots(options = {}) {
     }
 
     updateActive()
+    if (ctx === owner && focus.index >= 0) {
+      const current = dotTargets.indexOf(previousTarget)
+      focus.restore(dotEls[current >= 0 ? current : getActivePage()])
+    }
   }
 
   function updateActive() {
@@ -135,6 +144,7 @@ export function createDots(options = {}) {
       container?.remove()
       container = null
       dotEls = []
+      dotTargets = []
       ctx = null
       loopAnchor = 0
     },
