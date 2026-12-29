@@ -9,6 +9,7 @@ export function createParallax(options = {}) {
   let unsubscribers = []
   let layers = new Map()
   let revision = 0
+  let renderSerial = 0
   const childWithClass = (parent, name) => [...parent.children]
     .find(child => child.classList.contains(name)) ?? null
 
@@ -42,9 +43,11 @@ export function createParallax(options = {}) {
     if (!context || !frame) return
     const owner = context
     const version = revision
+    const serial = ++renderSerial
     const current = () => owner === context && version === revision
+    const currentFrame = () => current() && serial === renderSerial
     for (const slot of frame.slides) {
-      if (!current()) return
+      if (!currentFrame()) return
       const slide = slot.element
       let layer = layers.get(slide)
       let wrapper = layer?.parentNode
@@ -72,6 +75,10 @@ export function createParallax(options = {}) {
           if (!current()) return
         }
       }
+      // A child move can publish a newer numeric frame without rebuilding
+      // the layer. Finish moving retained siblings, but let the newest
+      // render own the transforms and every subsequent slot.
+      if (!currentFrame()) return
       if (!layer) continue
       layers.set(slide, layer)
       const translate = frame.reducedMotion ? 0 : slot.progress * -strength * 100

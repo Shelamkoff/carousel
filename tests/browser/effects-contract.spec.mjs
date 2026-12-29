@@ -245,3 +245,88 @@ test('parallax unwrap cannot continue stale DOM moves after a custom element rep
   expect(errors).toEqual([])
   expect(result).toEqual({ text: 'New owner', staleInputs: 0, layers: 2 })
 })
+
+test('parallax child moves cannot restore superseded numeric frame transforms', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  const results = await page.evaluate(async () => {
+    const { Carousel, createParallax } = await import('/src/index.js')
+    let hook = null
+    customElements.define('parallax-frame-probe', class extends HTMLElement {
+      connectedCallback() { hook?.(this) }
+      connectedMoveCallback() { hook?.(this) }
+    })
+    const results = []
+    for (const loop of [false, true]) {
+      for (const orientation of ['horizontal', 'vertical']) {
+        for (const nested of [false, true]) {
+          const host = document.createElement('div')
+          host.style.width = '500px'
+          host.style.height = '300px'
+          document.body.append(host)
+          const carousel = new Carousel(host, [
+            { content: '<parallax-frame-probe></parallax-frame-probe><input value="Original"><span>Sibling</span>' },
+            { content: '<article style="height:180px">Second</article>' },
+            { content: '<article style="height:180px">Third</article>' },
+          ], { loop, orientation, viewportHeight: 300, transitionDuration: 0 })
+          const slide = carousel.getSlideElement(0)
+          const children = [...slide.childNodes]
+          const probe = slide.querySelector('parallax-frame-probe')
+          const input = slide.querySelector('input')
+          input.value = 'Retained editor'
+          if (!nested) {
+            input.focus()
+            input.setSelectionRange(2, 6)
+          }
+          let invoked = 0
+          if (nested) hook = element => {
+            if (element !== probe) return
+            hook = null
+            invoked++
+            carousel.goTo(1)
+          }
+          try {
+            carousel.use(createParallax({ factor: .2 }))
+            const frame = carousel.getRenderState()
+            const records = frame.slides.map(slot => {
+              const layer = slot.element.querySelector(':scope > .carousel__parallax > .carousel__parallax__layer')
+              const axis = frame.orientation === 'vertical' ? 'Y' : 'X'
+              const transform = layer?.style.transform
+              return { axis, transform, expected: frame.reducedMotion ? 0 : slot.progress * -.2 * 100 }
+            })
+            const currentFrame = records.every(({ axis, transform, expected }) => {
+              if (!transform?.startsWith('translate' + axis + '(')) return false
+              const actual = Number(transform.slice(('translate' + axis + '(').length, -2))
+              return Math.abs(actual - expected) < 1e-6
+            })
+            const layer = slide.querySelector(':scope > .carousel__parallax > .carousel__parallax__layer')
+            const retained = children.length === layer.childNodes.length &&
+              children.every((node, i) => layer.childNodes[i] === node)
+            const focus = nested || (document.activeElement === input && input.selectionStart === 2 && input.selectionEnd === 6)
+            const index = carousel.getIndex()
+            carousel.unuse('parallax')
+            results.push({ loop, orientation, nested, invoked, index, currentFrame, retained, focus,
+              editor: slide.querySelector('input') === input && input.value === 'Retained editor',
+              restored: children.length === slide.childNodes.length &&
+                children.every((node, i) => slide.childNodes[i] === node) &&
+                !host.querySelector('.carousel__parallax'),
+            })
+          } finally {
+            hook = null
+            carousel.destroy()
+            host.remove()
+          }
+        }
+      }
+    }
+    return results
+  })
+  expect(errors).toEqual([])
+  expect(results).toHaveLength(8)
+  for (const result of results) {
+    expect(result, JSON.stringify(result)).toMatchObject({
+      invoked: result.nested ? 1 : 0, index: result.nested ? 1 : 0,
+      currentFrame: true, retained: true, focus: true, editor: true, restored: true,
+    })
+  }
+})

@@ -538,3 +538,52 @@ test('swipe cancels a mouse drag when pointermove reveals a missed primary relea
     } finally { swipe.destroy() }
   }
 })
+
+test('parallax retires a superseded frame but finishes wrapping its retained sibling content', () => {
+  for (const orientation of ['horizontal', 'vertical']) {
+    const { context, viewport } = fixture({ orientation, count: 3 })
+    const document = viewport.ownerDocument
+    const slides = Array.from({ length: 3 }, () => document.createElement('div'))
+    const children = slides.map(slide => ['article', 'input', 'span'].map(tag => {
+      const child = document.createElement(tag)
+      slide.appendChild(child)
+      return child
+    }))
+    const makeFrame = index => ({
+      orientation, reducedMotion: false,
+      slides: slides.map((element, i) => ({ element, index: i, progress: i - index })),
+    })
+    let frame = makeFrame(0)
+    context.getRenderState = () => frame
+    const createElement = document.createElement
+    let reentered = 0
+    document.createElement = tag => {
+      const element = createElement(tag)
+      const insert = element.insertBefore.bind(element)
+      element.insertBefore = (child, reference) => {
+        const result = insert(child, reference)
+        if (element.classList.contains('carousel__parallax__layer') &&
+          (child === children[0][0] || child === children[0][1])) {
+          frame = makeFrame(++reentered)
+          context.emit('resize')
+        }
+        return result
+      }
+      return element
+    }
+    const parallax = createParallax({ factor: .2 })
+    parallax.install(context)
+    try {
+      assert.equal(reentered, 2)
+      const axis = orientation === 'horizontal' ? 'X' : 'Y'
+      for (const [index, slide] of slides.entries()) {
+        const wrapper = slide.firstChild
+        const layer = wrapper.firstChild
+        assert.equal(slide.children.length, 1)
+        assert.deepEqual(layer.children, children[index], 'all original siblings must be wrapped once, in order')
+        assert.equal(layer.style.transform, `translate${axis}(${(index - 2) * -.2 * 100}%)`)
+      }
+    } finally { parallax.destroy() }
+    for (const [index, slide] of slides.entries()) assert.deepEqual(slide.children, children[index])
+  }
+})
