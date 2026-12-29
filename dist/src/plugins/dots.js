@@ -41,7 +41,7 @@ export function createDots(options = {}) {
 
     const maxIndex = getLastSlideIndex(count, ctx.getSlidesPerView())
     for (let index = 0; index <= maxIndex; index += step) targets.push(index)
-    if (targets.at(-1) !== maxIndex) targets.push(maxIndex)
+    if (targets[targets.length - 1] !== maxIndex) targets.push(maxIndex)
     return targets
   }
 

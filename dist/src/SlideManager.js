@@ -1,5 +1,20 @@
 import { validateSlide, validateSlides } from './slideData.js'
 
+const patchFields = ['content', 'lazy', 'meta', 'thumb']
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
+
+// Preserve class-backed slide data and explicit non-enumerable patch fields.
+// Read each getter once before deciding whether the update can still commit.
+function snapshotSlide(data, ownOnly) {
+  const snapshot = { ...data }
+  for (const field of ['id', ...patchFields]) {
+    if (!hasOwn(snapshot, field) && (ownOnly ? hasOwn(data, field) : field in data)) {
+      snapshot[field] = data[field]
+    }
+  }
+  return snapshot
+}
+
 /** Pure collection state. Opaque keys outlive immutable data updates. */
 export class SlideManager {
   #slides = []
@@ -41,20 +56,28 @@ export class SlideManager {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
       throw new TypeError('Carousel: slide patch must be an object')
     }
+    const key = this.#keys[index]
     const previous = this.#slides[index]
-    if (Object.hasOwn(patch, 'id') && patch.id !== previous.id) {
+    const original = snapshotSlide(previous, false)
+    const updates = snapshotSlide(patch, true)
+    if (hasOwn(updates, 'id') && updates.id !== original.id) {
       throw new TypeError('Carousel: a slide id cannot be changed by updateSlide')
     }
-    const next = { ...previous, ...patch }
-    validateSlide(next)
-    this.#slides[index] = next
-    return {
-      previous, slide: next,
-      contentChanged: Object.hasOwn(patch, 'content'),
-      lazyChanged: !!previous.lazy !== !!next.lazy,
-      metadataChanged: previous.meta !== next.meta,
-      thumbChanged: previous.thumb !== next.thumb,
+    const slide = { ...original, ...updates }
+    validateSlide(slide)
+    const change = {
+      previous, slide,
+      fields: patchFields.filter(field => hasOwn(updates, field)),
+      contentChanged: hasOwn(updates, 'content'),
+      lazyChanged: !!original.lazy !== !!slide.lazy,
+      metadataChanged: original.meta !== slide.meta,
+      thumbChanged: original.thumb !== slide.thumb,
     }
+    // Reading slide or patch properties can synchronously replace this
+    // occurrence, including with another copy of the same data object.
+    if (this.#keys[index] !== key || this.#slides[index] !== previous) return null
+    this.#slides[index] = slide
+    return change
   }
 
   moveSlide(from, to) {

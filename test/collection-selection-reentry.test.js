@@ -417,3 +417,97 @@ test('continuous scrolling ignores a pointer press already handled by slide cont
   viewport.dispatchEvent({ type: 'pointerdown', pointerId: 2, button: 0 })
   assert.equal(scroll.isActive(), false)
 })
+
+test('a pending slide patch cannot overwrite the successor when a getter removes the target', t => {
+  const { carousel } = createCarousel(t)
+  const successor = carousel.getSlideElement(2)
+  const changes = []
+  carousel.on('slides:change', event => changes.push(event.type))
+
+  carousel.updateSlide(1, {
+    get content() {
+      carousel.removeSlide(1)
+      return 'Obsolete'
+    },
+  })
+
+  assert.deepEqual(carousel.getSlides().map(slide => slide.id), ['a', 'c'])
+  assert.equal(carousel.getSlideElement(), successor)
+  assert.deepEqual(changes, ['remove'])
+})
+
+test('a slide patch cannot supply a different id after validation', t => {
+  const { carousel } = createCarousel(t)
+  let reads = 0
+  carousel.updateSlide(1, {
+    get id() { return ++reads === 1 ? 'b' : 'c' },
+    thumb: 'new.jpg',
+  })
+  assert.deepEqual(carousel.getSlides().map(slide => slide.id), ['a', 'b', 'c'])
+  assert.equal(carousel.getSlide().thumb, 'new.jpg')
+  assert.equal(reads, 1)
+})
+
+test('slide updates preserve an id provided by a class accessor', t => {
+  class Card {
+    content = 'Card'
+    get id() { return 'card' }
+  }
+  const { carousel } = createCarousel(t, { startIndex: 0 }, [new Card()])
+  carousel.updateSlide(0, { thumb: 'after.jpg' })
+  assert.equal(carousel.getSlide().id, 'card')
+  assert.equal(carousel.getSlide().thumb, 'after.jpg')
+})
+
+test('navigation and slide updates work without Object.hasOwn and Array.at', t => {
+  const hasOwn = Object.getOwnPropertyDescriptor(Object, 'hasOwn')
+  const at = Object.getOwnPropertyDescriptor(Array.prototype, 'at')
+  try {
+    delete Object.hasOwn
+    delete Array.prototype.at
+    const { carousel } = createCarousel(t, {
+      geometry: {
+        name: 'cards',
+        measure: ({ slides }) => ({ slides: slides.map(({ index }) => ({ offset: index * 450, size: 400 })) }),
+      },
+    })
+    carousel.updateSlide(1, { thumb: 'after.jpg' })
+    assert.equal(carousel.getSlide().thumb, 'after.jpg')
+    assert.equal(carousel.getNavigationGeometry().indexToPosition(2), 900)
+  } finally {
+    Object.defineProperty(Object, 'hasOwn', hasOwn)
+    Object.defineProperty(Array.prototype, 'at', at)
+  }
+})
+
+test('slides:change describes the applied fields even if a getter deletes itself', t => {
+  const { carousel } = createCarousel(t)
+  let fields
+  carousel.on('slides:change', event => { fields = event.fields })
+  carousel.updateSlide(1, {
+    get content() { delete this.content; return 'Updated' },
+  })
+  assert.equal(carousel.getSlide().content, 'Updated')
+  assert.deepEqual(fields, ['content'])
+})
+
+test('metadata patches retain class-backed content and lazy state', t => {
+  class Card {
+    get content() { return 'Card' }
+    get lazy() { return true }
+    get thumb() { return 'card.jpg' }
+  }
+  const { carousel } = createCarousel(t, { startIndex: 0 }, [new Card()])
+  carousel.updateSlide(0, { meta: { title: 'Title' } })
+  assert.deepEqual(carousel.getSlide(), {
+    content: 'Card', lazy: true, thumb: 'card.jpg', meta: { title: 'Title' },
+  })
+})
+
+test('an explicit non-enumerable content patch still refreshes the renderer', t => {
+  let renders = 0
+  const content = () => { renders++; return new Element('span') }
+  const { carousel } = createCarousel(t, { startIndex: 0 }, [{ content }])
+  carousel.updateSlide(0, Object.defineProperty({}, 'content', { value: content }))
+  assert.equal(renders, 2)
+})

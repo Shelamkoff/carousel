@@ -23,7 +23,7 @@ function denseArray(value, length, name) {
     throw new TypeError(`NavigationGeometry: ${name} must contain ${length} ordered entries`)
   }
   for (let index = 0; index < length; index++) {
-    if (!Object.hasOwn(value, index)) throw new TypeError(`NavigationGeometry: ${name} must not be sparse`)
+    if (!Object.prototype.hasOwnProperty.call(value, index)) throw new TypeError(`NavigationGeometry: ${name} must not be sparse`)
   }
 }
 
@@ -103,7 +103,7 @@ function measureCustom(context, definition) {
   denseArray(rawSnaps, context.count, 'snapPoints')
   const snapPoints = rawSnaps.map((snap, index) => nonnegative(snap, `snapPoints[${index}]`))
   if (context.count > 0 && snapPoints[0] !== 0) throw new RangeError('NavigationGeometry: the first snap point must be zero')
-  const lastSnap = snapPoints.at(-1) ?? 0
+  const lastSnap = snapPoints[snapPoints.length - 1] ?? 0
   const degenerate = maxExtent === 0 && lastSnap === 0
   for (let index = 1; index < snapPoints.length; index++) {
     if (snapPoints[index] < snapPoints[index - 1] || (!degenerate && snapPoints[index] === snapPoints[index - 1])) {

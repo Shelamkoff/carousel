@@ -63,12 +63,12 @@ const panels = {
 }
 
 export function getPanelCount(variant) {
-  if (!Object.hasOwn(panels, variant)) throw new TypeError('Unknown viewport transition')
+  if (!Object.prototype.hasOwnProperty.call(panels, variant)) throw new TypeError('Unknown viewport transition')
   return panels[variant].columns * panels[variant].rows
 }
 
 export function getPanelState(variant, index, progress, backwards = false) {
-  if (!Object.hasOwn(panels, variant)) throw new TypeError('Unknown viewport transition')
+  if (!Object.prototype.hasOwnProperty.call(panels, variant)) throw new TypeError('Unknown viewport transition')
   return panels[variant].state(index, progress, backwards)
 }
 

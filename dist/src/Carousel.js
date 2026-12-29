@@ -1164,9 +1164,10 @@ export class Carousel {
   /** Replace only the supplied fields; ids remain stable for the life of a slide. */
   updateSlide(index, patch) {
     if (this.#destroyed) return
-    const selected = this.#collectionIndex()
     const mutation = this.#slideManager.updateSlide(index, patch)
-    const fields = ['content', 'lazy', 'meta', 'thumb'].filter(field => Object.hasOwn(patch, field))
+    if (!mutation) return
+    const selected = this.#collectionIndex()
+    const { fields } = mutation
     const change = { type: 'update', previousCount: this.getSlideCount(), updated: [index], fields }
     // A nested collection rebuild may have published new data before its DOM
     // ordering. Reconcile keys there instead of addressing an obsolete wrapper.

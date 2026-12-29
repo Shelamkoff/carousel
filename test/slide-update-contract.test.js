@@ -12,7 +12,7 @@ test('slide updates describe only the changed fields and retain the opaque ident
   assert.equal(change.previous, original)
   assert.equal(change.slide, manager.getSlide(0))
   assert.deepEqual(change, { previous: original, slide: { ...original, meta, thumb: 'after.jpg' },
-    contentChanged: false, lazyChanged: false, metadataChanged: true, thumbChanged: true })
+    fields: ['meta', 'thumb'], contentChanged: false, lazyChanged: false, metadataChanged: true, thumbChanged: true })
   assert.equal(manager.getKey(0), key)
 })
 
@@ -22,7 +22,7 @@ test('explicit content replacement remains a refresh even when its reference is 
   assert.equal(manager.updateSlide(0, { content }).contentChanged, true)
   assert.deepEqual(manager.updateSlide(0, { lazy: true }), {
     previous: { content }, slide: { content, lazy: true },
-    contentChanged: false, lazyChanged: true, metadataChanged: false, thumbChanged: false,
+    fields: ['lazy'], contentChanged: false, lazyChanged: true, metadataChanged: false, thumbChanged: false,
   })
   assert.equal(manager.updateSlide(0, { lazy: true }).lazyChanged, false)
 })
