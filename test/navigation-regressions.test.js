@@ -2816,3 +2816,24 @@ test('stationary tap preserves fractional continuous scrolling in both plugin or
     carousel.destroy()
   }
 })
+
+test('same-count slide replacement receives a complete autoplay interval', t => {
+  const timers = new Map()
+  let nextTimer = 0
+  window.setTimeout = (callback, delay) => { timers.set(++nextTimer, { callback, delay }); return nextTimer }
+  window.clearTimeout = id => timers.delete(id)
+  t.after(() => { delete window.setTimeout; delete window.clearTimeout })
+  const autoplay = createAutoplay({ interval: 1000, pauseOnHover: false, pauseOnFocus: false })
+  const { carousel } = mount(400, 3, { loop: true, plugins: [autoplay] })
+  t.after(() => carousel.destroy())
+  frame(600)
+  assert.equal(autoplay.getState().remaining, 400)
+  carousel.update({ gap: 10 })
+  assert.equal(autoplay.getState().remaining, 400)
+  carousel.updateSlide(0, { meta: { title: 'Edited title' } })
+  assert.equal(autoplay.getState().remaining, 400)
+  carousel.setSlides(['d', 'e', 'f'].map(id => ({ id, content: id })))
+  assert.equal(carousel.getSlide(0).id, 'd')
+  assert.equal(autoplay.getState().remaining, 1000)
+  assert.deepEqual([...timers.values()].map(timer => timer.delay), [1000])
+})

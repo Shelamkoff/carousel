@@ -307,6 +307,17 @@ export function createAutoplay(options = {}) {
           schedule()
           publish()
         }),
+        context.on('slides:change', ({ type, previousCount, count, updated, fields }) => {
+          // A size-changing collection is already reconciled by resize.
+          // Metadata-only patches do not change the displayed slide time.
+          if (previousCount !== count || type === 'update'
+            && (!updated?.includes(context.getIndex()) || !fields?.includes('content'))) return
+          if (readRemaining() === interval) return
+          cancelTimer(false)
+          remaining = interval
+          schedule()
+          publish()
+        }),
       )
       start(false)
     },

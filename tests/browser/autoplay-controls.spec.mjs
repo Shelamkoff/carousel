@@ -288,3 +288,42 @@ test('a slide stopping pointerup propagation cannot leave swipe or autoplay susp
   await page.clock.runFor(32)
   expect(await readState(page)).toMatchObject({ running: true, paused: false, index: 1 })
 })
+
+test('same-count replacement resets autoplay but pure size and metadata changes keep the deadline', async ({ page }) => {
+  await mount(page, { autoplay: { pauseOnHover: false, pauseOnFocus: false }, options: { transitionDuration: 0 } })
+  await page.clock.runFor(600)
+  expect((await readState(page)).remaining).toBe(400)
+  await page.evaluate(() => {
+    const { carousel } = window.controlsFixture
+    carousel.update({ gap: 12 })
+    carousel.updateSlide(0, { meta: { title: 'Edited title' } })
+  })
+  expect((await readState(page)).remaining).toBe(400)
+  await page.evaluate(() => {
+    const { carousel } = window.controlsFixture
+    carousel.setSlides(Array.from({ length: 7 }, (_, index) => ({ id: index, content: 'New ' + index })))
+  })
+  expect((await readState(page)).remaining).toBe(1000)
+  await page.clock.runFor(999)
+  expect((await readState(page)).index).toBe(0)
+  await page.clock.runFor(1)
+  expect((await readState(page)).index).toBe(1)
+})
+
+test('formatter-triggered collection replacement leaves the latest counter and accessible label', async ({ page }) => {
+  await mount(page, { autoplay: false, count: 3 })
+  await page.evaluate(() => {
+    const { carousel, controls } = window.controlsFixture
+    let replaced = false
+    controls.update({ formatCounter(current, total) {
+      if (!replaced) {
+        replaced = true
+        carousel.setSlides(Array.from({ length: 5 }, (_, index) => ({ content: 'New ' + index })))
+      }
+      return `${current}/${total}`
+    } })
+  })
+  const counter = page.locator('.carousel__counter')
+  await expect(counter).toHaveText('1/5')
+  await expect(counter).toHaveAttribute('aria-label', 'Slide 1 / 5')
+})
