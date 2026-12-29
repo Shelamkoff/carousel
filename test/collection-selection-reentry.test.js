@@ -511,3 +511,22 @@ test('an explicit non-enumerable content patch still refreshes the renderer', t 
   carousel.updateSlide(0, Object.defineProperty({}, 'content', { value: content }))
   assert.equal(renders, 2)
 })
+
+test('all immediate transition families publish the final settled render snapshot', async t => {
+  const { createSurfaceCrossfade } = await import('../src/index.js')
+  for (const transition of ['slide', 'fade', 'stairs', createSurfaceCrossfade()]) {
+    const { carousel } = createCarousel(t, { transition, startIndex: 0 })
+    const frames = []
+    const events = []
+    carousel.on('render', state => frames.push([state.phase, state.transitionProgress, state.selectedIndex]))
+    carousel.on('transition:end', () => events.push('end'))
+    carousel.on('slide:change', () => events.push('change'))
+    carousel.on('motion:idle', () => events.push('idle'))
+    carousel.goTo(1)
+    await Promise.resolve()
+    assert.deepEqual(frames.at(-1), ['idle', null, 1], typeof transition === 'string' ? transition : transition.name)
+    assert.deepEqual(events, ['end', 'change', 'idle'])
+    assert.equal(carousel.getRenderState().phase, 'idle')
+    carousel.destroy()
+  }
+})

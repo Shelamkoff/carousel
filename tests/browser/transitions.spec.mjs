@@ -537,3 +537,29 @@ test('zero duration and reduced motion skip custom factories while retaining nav
     events: [['before', 1, 2], ['start', 1, 2], ['end', 2], ['change', 1, 2]],
   })
 })
+
+test('zero duration and reduced motion emit settled render snapshots for all transition families', async ({ page }) => {
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    await page.emulateMedia({ reducedMotion })
+    const frames = await page.evaluate(async reducedMotion => {
+      const { Carousel, createSurfaceCrossfade } = await import('/src/index.js')
+      const results = []
+      for (const transition of ['slide', 'fade', 'stairs', createSurfaceCrossfade()]) {
+        const host = document.createElement('div')
+        host.style.width = '400px'
+        document.body.append(host)
+        const carousel = new Carousel(host, [{ content: 'One' }, { content: 'Two' }], {
+          transition, transitionDuration: reducedMotion === 'reduce' ? 1000 : 0,
+        })
+        const snapshots = []
+        carousel.on('render', state => snapshots.push([state.phase, state.transitionProgress, state.selectedIndex]))
+        carousel.next()
+        results.push(snapshots.at(-1))
+        carousel.destroy()
+        host.remove()
+      }
+      return results
+    }, reducedMotion)
+    expect(frames).toEqual(Array.from({ length: 4 }, () => ['idle', null, 1]))
+  }
+})

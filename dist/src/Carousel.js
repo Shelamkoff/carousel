@@ -896,12 +896,21 @@ export class Carousel {
     }
   }
 
+  /** Complete a decorative transition without creating an animation clock. */
+  #completeImmediateTransition() {
+    const epoch = this.#navigationEpoch
+    this.#transitionProgress = 1
+    if (!this.#render()) return
+    this.#onAnimationComplete()
+    if (!this.#destroyed && this.#navigationEpoch === epoch) this.#publishRenderState('idle')
+  }
+
   /** Cover the complete viewport, commit the destination, then reveal it. */
   #performViewportTransition(targetPos, duration) {
     const viewport = this.#trackRenderer.getViewport()
     if (duration <= 0 || !viewport) {
       this.#position = targetPos
-      if (this.#render()) this.#onAnimationComplete()
+      this.#completeImmediateTransition()
       return
     }
     const definition = this.#resolvedOptions.transition
@@ -976,7 +985,7 @@ export class Carousel {
    */
   #performFade(fromIdx, toIdx, targetPos, duration) {
     if (duration <= 0) {
-      if (this.#render()) this.#onAnimationComplete()
+      this.#completeImmediateTransition()
       return
     }
     const slides = this.#trackRenderer.getSlideElements()
