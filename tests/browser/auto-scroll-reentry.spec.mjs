@@ -215,3 +215,28 @@ for (const name of ['autoplay', 'autoscroll']) {
     expect(result).toEqual({ paused: true, runningAfterBlur: true })
   })
 }
+
+for (const name of ['autoscroll', 'autoplay']) {
+  test(`${name} resumes when a mouse move reveals a missed primary release`, async ({ page }) => {
+    const states = await page.evaluate(async name => {
+      const { lib, carousel, context } = window.scrollReentry
+      const options = { pauseOnHover: false, pauseOnFocus: false, pauseOnInteraction: false }
+      const plugin = name === 'autoscroll' ? lib.createAutoScroll(options) : lib.createAutoplay(options)
+      carousel.use(plugin)
+      const running = () => plugin.getState().running
+      const results = [running()]
+      const mouse = { pointerType: 'mouse', pointerId: 1, bubbles: true }
+      for (const buttons of [0, 2]) {
+        context.getViewport().dispatchEvent(new PointerEvent('pointerdown', { ...mouse, button: 0, buttons: 1 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { ...mouse, buttons: 3 }))
+        await Promise.resolve()
+        results.push(running())
+        window.dispatchEvent(new PointerEvent('pointermove', { ...mouse, buttons }))
+        await Promise.resolve()
+        results.push(running())
+      }
+      return results
+    }, name)
+    expect(states).toEqual([true, false, true, false, true])
+  })
+}

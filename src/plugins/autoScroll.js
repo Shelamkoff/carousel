@@ -1,4 +1,4 @@
-import { listenMediaQuery } from '../dom.js'
+import { createHeldPointers, listenMediaQuery } from '../dom.js'
 
 function validateMotion(speed, direction) {
   if (!Number.isFinite(speed) || speed <= 0) {
@@ -46,7 +46,7 @@ export function createAutoScroll(options = {}) {
   let pending = null
   let lastPublished = null
   let removers = []
-  const pointers = new Set()
+  const pointers = createHeldPointers()
   const suspended = () => hidden || reducedMotion || pointers.size > 0
     || hovered && !ignoreHover || focused && !ignoreFocus
 
@@ -176,12 +176,12 @@ export function createAutoScroll(options = {}) {
       }
       listen(viewport, 'pointerdown', event => {
         if (event.defaultPrevented || (event.button !== undefined && event.button !== 0)) return
-        pointers.add(event.pointerId)
+        pointers.hold(event, view, release)
         if (pauseOnInteraction) stop()
         else reconcile()
       })
       const release = event => {
-        if (!pointers.delete(event.pointerId)) return
+        if (!pointers.release(event.pointerId)) return
         // Swipe's release handler can start a snap-back/navigation, in either
         // installation order. Observe the final owner after all handlers run.
         schedule()

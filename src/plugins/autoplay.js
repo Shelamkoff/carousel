@@ -1,3 +1,4 @@
+import { createHeldPointers } from '../dom.js'
 import { canNavigate } from './navigation.js'
 
 /**
@@ -45,7 +46,7 @@ export function createAutoplay(options = {}) {
   let lastIndex = 0
   let lastCount = 0
   let pointerReleaseVersion = 0
-  const heldPointers = new Set()
+  const heldPointers = createHeldPointers()
 
   const now = () => eventWindow?.performance?.now?.() ?? globalThis.performance.now()
   const readRemaining = () => deadline === null ? remaining : Math.max(0, deadline - now())
@@ -237,7 +238,7 @@ export function createAutoplay(options = {}) {
         // The held pointer suspends playback while swipe may cancel motion.
         // Its actual outcome is reconciled after every release handler runs.
         transitioning = false
-        heldPointers.add(event.pointerId)
+        heldPointers.hold(event, eventWindow, releasePointer)
         if (pauseOnInteraction) stop()
         else suspendOrResume()
       })
@@ -255,7 +256,7 @@ export function createAutoplay(options = {}) {
         })
       }
       const releasePointer = event => {
-        if (heldPointers.delete(event.pointerId)) afterRelease()
+        if (heldPointers.release(event.pointerId)) afterRelease()
       }
       listen(eventWindow, 'blur', () => {
         if (!heldPointers.size) return

@@ -77,3 +77,39 @@ export function listenMediaQuery(query, handler) {
   }
   return remove
 }
+
+// Synthetic pointer streams may omit the buttons mask entirely. Only infer
+// a missing release if the initiating mouse event reported the primary bit.
+export function primaryMousePressed(event) {
+  return event.pointerType === 'mouse' && (event.buttons & 1) !== 0
+}
+
+// Playback can wait on several simultaneous pointers. Watch movement only
+// during a mouse press, in case the button is released outside the window.
+export function createHeldPointers() {
+  const held = new Map()
+  function release(id) {
+    held.get(id)?.()
+    return held.delete(id)
+  }
+  return {
+    get size() { return held.size },
+    hold(event, view, onRelease) {
+      const id = event.pointerId
+      release(id)
+      if (!primaryMousePressed(event) || !view?.addEventListener) {
+        held.set(id, null)
+        return
+      }
+      const onMove = move => {
+        if (move.pointerId === id && !(move.buttons & 1)) onRelease(move)
+      }
+      view.addEventListener('pointermove', onMove, true)
+      held.set(id, () => view.removeEventListener('pointermove', onMove, true))
+    },
+    release,
+    clear() {
+      for (const id of held.keys()) release(id)
+    },
+  }
+}

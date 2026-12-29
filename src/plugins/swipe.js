@@ -1,4 +1,4 @@
-import { isValueControl } from '../dom.js'
+import { isValueControl, primaryMousePressed } from '../dom.js'
 import { getLastSlideIndex } from '../navigation.js'
 import { navigationTarget } from './navigation.js'
 
@@ -47,6 +47,7 @@ export function createSwipe(options = {}) {
   let cachedN = 0
   let cachedPerView = 1
   let cachedPointerId = -1
+  let trackMouseButton = false
   let cachedVertical = false
   let cachedGeometry = null
 
@@ -117,6 +118,7 @@ export function createSwipe(options = {}) {
         startX = e.clientX
         startY = e.clientY
         cachedPointerId = e.pointerId
+        trackMouseButton = primaryMousePressed(e)
         cachedLoop = context.isLoop()
         cachedStep = context.getStep()
         cachedN = context.getSlideCount()
@@ -128,6 +130,8 @@ export function createSwipe(options = {}) {
 
       onMove = /** @param {PointerEvent} e */ (e) => {
         if (!dragging || e.pointerId !== cachedPointerId) return
+
+        if (trackMouseButton && !(e.buttons & 1)) return interrupt()
 
         const dx = e.clientX - startX
         const dy = e.clientY - startY
