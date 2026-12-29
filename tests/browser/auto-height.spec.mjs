@@ -317,3 +317,136 @@ for (const deviceScaleFactor of [1, 4]) {
     } finally { await page.close() }
   })
 }
+
+for (const deviceScaleFactor of [1, 4]) {
+  test(`horizontal fade preserves its fractional track height at DPR ${deviceScaleFactor}`, async ({ browser, baseURL }) => {
+    test.setTimeout(30000)
+    const page = await browser.newPage({ baseURL, deviceScaleFactor, viewport: { width: 800, height: 600 } })
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.route('**/__fade_fractional_height__', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+        <link rel="stylesheet" href="/styles/carousel.css">
+        <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
+        <style>body{margin:0}</style>` }))
+      await page.goto('/__fade_fractional_height__')
+      const scenes = await page.evaluate(async () => {
+        const { Carousel } = await import('/src/index.js')
+        const settle = async () => { for (let count = 0; count < 5; count++) await new Promise(requestAnimationFrame) }
+        const scenes = []
+        for (const variant of ['finite', 'loop', 'custom', 'vertical']) {
+          for (const scale of [1, .75]) for (const boxSizing of ['content-box', 'border-box']) {
+            const host = document.createElement('section')
+            host.style.cssText = `width:320px;transform:scale(${scale});transform-origin:top left`
+            document.body.append(host)
+            const cards = Array.from({ length: 3 }, () => {
+              const card = document.createElement('article')
+              card.style.cssText = 'height:100.25px;background:red'
+              return card
+            })
+            const carousel = new Carousel(host, cards.map(content => ({ content: () => content })), {
+              loop: variant === 'loop', transition: 'fade', transitionDuration: 120, gap: 0,
+              ...(variant === 'vertical' ? { orientation: 'vertical', viewportHeight: 140 } : {}),
+              ...(variant === 'custom' ? { geometry: { name: 'fractional-fade-geometry', measure: ({ slides, viewportSize }) => ({
+                slides: slides.map((_, index) => ({ offset: index * viewportSize, size: viewportSize })),
+              }) } } : {}),
+            })
+            const track = host.querySelector('.carousel__track')
+            const viewport = host.querySelector('.carousel__viewport')
+            track.style.boxSizing = boxSizing
+            const snapshot = () => {
+              const area = viewport.getBoundingClientRect()
+              const selected = carousel.getSlideElement(carousel.getIndex()).getBoundingClientRect()
+              const hit = document.elementFromPoint(selected.left + 5, selected.bottom - .0625 * scale)
+              return { viewport: area.height, track: track.getBoundingClientRect().height, slide: selected.height,
+                height: track.style.height, index: carousel.getIndex(), phase: carousel.getRenderState().phase,
+                hit: !!hit?.closest('.carousel__slide') && host.contains(hit) }
+            }
+            const setHeight = value => { for (const card of cards) card.style.height = value + 'px' }
+            try {
+              await settle()
+              const initial = snapshot()
+              const end = new Promise(resolve => carousel.once('transition:end', resolve))
+              carousel.next()
+              const started = snapshot()
+              await end
+              const completed = snapshot()
+              setHeight(100.375); await settle()
+              const grown = snapshot()
+              carousel.prev()
+              const interrupted = snapshot()
+              carousel.update({ gap: 1 }); await settle()
+              const cancelled = snapshot()
+              setHeight(99.625); await settle()
+              const shrunk = snapshot()
+              scenes.push({ variant, scale, boxSizing, initial, started, completed, grown, interrupted, cancelled, shrunk })
+            } finally { carousel.destroy(); host.remove() }
+          }
+        }
+        return scenes
+      })
+      expect(scenes).toHaveLength(16)
+      for (const scene of scenes) {
+        const { variant, scale, initial, started, completed, grown, interrupted, cancelled, shrunk } = scene
+        const fixed = variant === 'vertical'
+        for (const [frame, height] of [
+          [initial, 100.25], [started, 100.25], [completed, 100.25],
+          [grown, 100.375], [interrupted, 100.375], [cancelled, 100.375], [shrunk, 99.625],
+        ]) {
+          expect(frame.viewport, JSON.stringify(scene)).toBeCloseTo((fixed ? 140 : height) * scale, 3)
+          expect(frame.track, JSON.stringify(scene)).toBeCloseTo(frame.viewport, 3)
+          expect(frame.slide, JSON.stringify(scene)).toBeCloseTo(frame.viewport, 3)
+          expect(frame.hit, JSON.stringify(scene)).toBe(true)
+        }
+        expect(initial.phase).toBe('idle')
+        expect(started.phase).toBe('animation')
+        expect(completed.phase).toBe('idle')
+        expect(completed.index).toBe(1)
+        expect(completed.height).toBe(initial.height)
+        expect(interrupted.phase).toBe('animation')
+        expect(cancelled.phase).toBe('idle')
+        expect(cancelled.height).toBe(grown.height)
+      }
+      expect(errors).toEqual([])
+    } finally { await page.close() }
+  })
+}
+
+test('horizontal fade freezes the CSS height rather than adding the track border and padding twice', async ({ page }) => {
+  await page.route('**/__fade_track_box__', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+    <link rel="stylesheet" href="/styles/carousel.css">
+    <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>` }))
+  await page.goto('/__fade_track_box__')
+  const results = await page.evaluate(async () => {
+    const { Carousel } = await import('/src/index.js')
+    const results = []
+    for (const boxSizing of ['content-box', 'border-box']) {
+      const host = document.createElement('section')
+      host.style.width = '320px'
+      document.body.append(host)
+      const carousel = new Carousel(host, [1, 2, 3].map(() => ({ content: '<article style="height:100.25px">Card</article>' })), {
+        transition: 'fade', transitionDuration: 120,
+      })
+      const track = host.querySelector('.carousel__track')
+      track.style.cssText += `;box-sizing:${boxSizing};padding:2px 0 3px;border-block:1px solid black`
+      const read = () => ({ height: track.getBoundingClientRect().height, used: getComputedStyle(track).height,
+        inline: track.style.height, priority: track.style.getPropertyPriority('height') })
+      try {
+        const before = read()
+        const end = new Promise(resolve => carousel.once('transition:end', resolve))
+        carousel.next()
+        const during = read()
+        await end
+        const after = read()
+        results.push({ boxSizing, before, during, after })
+      } finally { carousel.destroy(); host.remove() }
+    }
+    return results
+  })
+  for (const { before, during, after } of results) {
+    expect(before.height).toBe(107.25)
+    expect(during.height).toBe(before.height)
+    expect(during.used).toBe(before.used)
+    expect(after).toEqual(before)
+  }
+})

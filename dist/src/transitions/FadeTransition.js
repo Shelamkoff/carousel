@@ -12,6 +12,20 @@ function restoreStyles(style, saved) {
   }
 }
 
+function freezeHeight(track) {
+  // CSSOM gives the untransformed used height in the track's own box model.
+  // An integer offsetHeight would round away fractional content and, for
+  // content-box tracks, count borders and padding again when assigned to height.
+  if (track.getClientRects?.().length) {
+    const value = track.ownerDocument?.defaultView?.getComputedStyle?.(track)?.height
+    if (typeof value === 'string' && value.length > 2 && value.endsWith('px')) {
+      const height = Number(value.slice(0, -2))
+      if (Number.isFinite(height) && height >= 0) return height
+    }
+  }
+  return track.offsetHeight
+}
+
 /** Owns temporary stacking styles; Carousel supplies the only animation clock. */
 export class FadeTransition {
   #slides
@@ -40,7 +54,7 @@ export class FadeTransition {
     this.#trackStyle = track ? saveStyles(track.style, ['height', 'transform']) : []
     const vertical = orientation === 'vertical'
     if (track) {
-      track.style.height = (vertical ? viewportSize : track.offsetHeight) + 'px'
+      track.style.height = (vertical ? viewportSize : freezeHeight(track)) + 'px'
       track.style.transform = 'none'
     }
     for (const [index, slide] of slides.entries()) {

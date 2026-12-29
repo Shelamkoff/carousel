@@ -3122,3 +3122,62 @@ for (const scenario of [
     } finally { window.matchMedia = original }
   })
 }
+
+test('horizontal fade freezes the native fractional CSS height and restores authored sizing', () => {
+  for (const [height, layoutBox, expected] of [
+    ['100.25px', true, '100.25px'],
+    ['93.375px', true, '93.375px'],
+    ['0px', true, '0px'],
+    ['auto', true, '100px'],
+    ['50%', true, '100px'],
+    ['Infinitypx', true, '100px'],
+    ['-1px', true, '100px'],
+    ['100.25px', false, '100px'],
+  ]) {
+    const { carousel, track } = mount(300, 3, { transition: 'fade', transitionDuration: 100 })
+    const authoredHeight = 'auto'
+    track.style.height = authoredHeight
+    Object.defineProperty(track, 'offsetHeight', { value: 100 })
+    track.getClientRects = () => layoutBox ? [{}] : []
+    let reads = 0
+    track.ownerDocument = { defaultView: { getComputedStyle(element) {
+      assert.equal(element, track)
+      reads++
+      return { height }
+    } } }
+    try {
+      carousel.next()
+      assert.equal(track.style.height, expected, height + ' layout=' + layoutBox)
+      assert.equal(reads, layoutBox ? 1 : 0)
+      frame(120)
+      assert.equal(track.style.height, authoredHeight)
+      assert.equal(carousel.getIndex(), 1)
+      carousel.prev()
+      assert.equal(track.style.height, expected)
+      carousel.goTo(2) // Supersede the fade; the replacement restores the original sizing.
+      frame(120)
+      assert.equal(track.style.height, authoredHeight)
+      assert.equal(carousel.getIndex(), 2)
+      carousel.prev()
+      carousel.update({ gap: 1 }) // Rebuilding finite layout owns its normal height reset.
+      assert.equal(track.style.height, '')
+      assert.equal(carousel.getRenderState().phase, 'idle')
+    } finally { carousel.destroy() }
+  }
+})
+
+test('vertical fade still freezes the measured viewport without querying horizontal CSSOM', () => {
+  const { carousel, track } = mount(300, 3, { orientation: 'vertical', viewportHeight: 140,
+    transition: 'fade', transitionDuration: 100 })
+  const measuredHeight = track.style.height
+  assert.equal(measuredHeight, '20px') // The controlled Element reports offsetHeight=20.
+  track.getClientRects = () => [{}]
+  track.ownerDocument = { defaultView: { getComputedStyle() { throw new Error('unexpected horizontal CSSOM') } } }
+  try {
+    carousel.next()
+    assert.equal(track.style.height, measuredHeight)
+    frame(120)
+    assert.equal(track.style.height, measuredHeight)
+    assert.equal(carousel.getIndex(), 1)
+  } finally { carousel.destroy() }
+})
