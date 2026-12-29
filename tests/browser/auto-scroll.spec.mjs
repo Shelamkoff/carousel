@@ -288,3 +288,16 @@ test('continuous scrolling resumes when a child stops pointercancel bubbling', a
   await page.clock.runFor(64)
   expect(await read(page)).toMatchObject({ running: true, paused: false, phase: 'scroll' })
 })
+
+test('uninstalling swipe during a drag lets continuous scrolling resume on release', async ({ page }) => {
+  await mount(page, { swipe: true, options: { transitionDuration: 0 }, scroll: { pauseOnInteraction: false } })
+  const bounds = await page.locator('.carousel__viewport').boundingBox()
+  await page.mouse.move(bounds.x + 120, bounds.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x + 60, bounds.y + 5)
+  expect((await read(page)).phase).toBe('drag')
+  await page.evaluate(() => window.fixture.carousel.unuse('swipe'))
+  await page.mouse.up()
+  await page.clock.runFor(250)
+  expect(await read(page)).toMatchObject({ running: true, phase: 'scroll' })
+})

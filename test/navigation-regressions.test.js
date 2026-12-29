@@ -7,6 +7,7 @@ import { createLazyLoad } from '../src/plugins/lazyload.js'
 import { createDots } from '../src/plugins/dots.js'
 import { createArrows } from '../src/plugins/arrows.js'
 import { createAutoplay } from '../src/plugins/autoplay.js'
+import { createAutoScroll } from '../src/plugins/autoScroll.js'
 
 class Element {
   constructor(tag = 'div') {
@@ -2770,4 +2771,26 @@ test('initial lazy rendering follows a collection replacement made by the select
   assert.equal(neighbor.innerHTML, '')
   intersect(neighbor)
   assert.equal(neighbor.innerHTML, 'New neighbor')
+})
+
+test('removing swipe mid-drag releases motion for requested continuous scrolling', async t => {
+  const scroll = createAutoScroll({ pauseOnInteraction: false })
+  const { carousel, viewport } = mount(100, 4, {
+    loop: true, transitionDuration: 0, plugins: [scroll, createSwipe()],
+  })
+  t.after(() => carousel.destroy())
+  assert.equal(scroll.getState().running, true)
+  const pointer = { pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientY: 0 }
+  viewport.dispatchEvent({ ...pointer, type: 'pointerdown', clientX: 100 })
+  window.dispatchEvent({ ...pointer, type: 'pointermove', clientX: 40, preventDefault() {} })
+  assert.equal(carousel.getRenderState().phase, 'drag')
+
+  carousel.unuse('swipe')
+  window.dispatchEvent({ ...pointer, type: 'pointerup', clientX: 40 })
+  await Promise.resolve()
+  assert.equal(scroll.getState().running, true)
+  const position = carousel.getRenderState().position
+  frame(16)
+  frame(16)
+  assert.ok(carousel.getRenderState().position > position)
 })

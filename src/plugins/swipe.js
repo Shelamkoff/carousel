@@ -278,6 +278,10 @@ export function createSwipe(options = {}) {
     },
 
     destroy() {
+      // Only settle a gesture that still owns the core motion. A newer
+      // navigation or collection change must keep its position and clock.
+      const owner = dragging && trackMoved ? ctx : null
+      const origin = startIndex
       cancelDrag()
       resizeUnsub?.()
       resizeUnsub = null
@@ -295,6 +299,7 @@ export function createSwipe(options = {}) {
       onClick = null
       suppressClick = false
       ctx = null
+      if (owner?.getRenderState?.()?.phase === 'drag') owner.snapBack(origin)
     },
   }
 }
