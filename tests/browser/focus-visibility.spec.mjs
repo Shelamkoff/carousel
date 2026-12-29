@@ -221,3 +221,99 @@ test('Tab cancels an active loop effect and keeps subsequent configured transiti
     await page.evaluate(() => window.focusFixture.carousel.destroy())
   }
 })
+
+for (const model of [
+  { name: 'finite', loop: false, sizes: [720, 1200] },
+  { name: 'loop', loop: true, sizes: [720, 1200] },
+  { name: 'single finite', loop: false, sizes: [1200] },
+  { name: 'single loop', loop: true, sizes: [1200] },
+  { name: 'vertical finite', loop: false, sizes: [720, 1200], vertical: true },
+  { name: 'vertical single loop', loop: true, sizes: [1200], vertical: true },
+]) {
+  test(`Tab reveals both ends of each oversized custom slide without changing its logical index (${model.name})`, async ({ page }) => {
+    await page.route('**/__focus_visibility__', route => route.fulfill({ contentType: 'text/html', body: fixture }))
+    await page.goto('/__focus_visibility__')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.evaluate(async ({ loop, sizes, vertical }) => {
+      const { Carousel } = await import('/src/index.js')
+      const host = document.querySelector('#gallery')
+      let context
+      const carousel = new Carousel(host, sizes.map((size, index) => ({
+        content() {
+          const article = document.createElement('article')
+          Object.assign(article.style, { width: '100%', display: 'flex', justifyContent: 'space-between',
+            ...(vertical ? { height: '100%', flexDirection: 'column' } : {}) })
+          for (const edge of ['start', 'end']) {
+            const button = document.createElement('button')
+            button.type = 'button'
+            button.id = `wide-${index}-${edge}`
+            button.dataset.slideControl = String(index)
+            button.textContent = edge
+            article.append(button)
+          }
+          return article
+        },
+      })), {
+        loop, transitionDuration: 400,
+        ...(vertical ? { orientation: 'vertical', viewportHeight: 360 } : {}),
+        geometry: { name: 'oversized', measure() {
+          let offset = 0
+          return { slides: sizes.map(size => { const slide = { offset, size }; offset += size; return slide }) }
+        } },
+        plugins: [{ name: 'focus-probe', install(ctx) { context = ctx } }],
+      })
+      window.focusFixture = { carousel, context }
+    }, model)
+
+    const ordered = model.sizes.flatMap((_, index) => [`wide-${index}-start`, `wide-${index}-end`])
+    try {
+      await page.keyboard.press('Tab')
+      await expect(page.locator('#before')).toBeFocused()
+      for (const [key, ids, sentinel] of [
+        ['Tab', ordered, 'after'],
+        ['Shift+Tab', [...ordered].reverse(), 'before'],
+      ]) {
+        for (const id of ids) {
+          await page.keyboard.press(key)
+          const state = await snapshot(page)
+          expect(state.activeId).toBe(id)
+          expect(state.focusVisible, JSON.stringify(state)).toBe(true)
+          expect(state.focusedCopy).toBe(false)
+          expect(state.index).toBe(Number(id.split('-')[1]))
+          expect(Math.abs(state.scrollLeft)).toBeLessThan(0.5)
+          const visible = await page.evaluate(vertical => {
+            const { carousel, context } = window.focusFixture
+            const control = document.activeElement.getBoundingClientRect()
+            const viewport = context.getViewport().getBoundingClientRect()
+            const frame = carousel.getRenderState()
+            return { start: vertical ? control.top - viewport.top : control.left - viewport.left,
+              end: vertical ? viewport.bottom - control.bottom : viewport.right - control.right,
+              scrollTop: context.getViewport().scrollTop,
+              selected: frame.selectedIndex, index: carousel.getIndex() }
+          }, !!model.vertical)
+          expect(visible.start).toBeGreaterThanOrEqual(-0.5)
+          expect(visible.end).toBeGreaterThanOrEqual(-0.5)
+          expect(Math.abs(visible.scrollTop)).toBeLessThan(0.5)
+          expect(visible.selected).toBe(visible.index)
+        }
+        await page.keyboard.press(key)
+        await expect(page.locator(`#${sentinel}`)).toBeFocused()
+      }
+      const navigation = await page.evaluate(() => {
+        const { carousel, context } = window.focusFixture
+        const geometry = carousel.getNavigationGeometry()
+        const normalize = position => geometry.normalize(position)
+        carousel.goTo(0)
+        const first = [carousel.getIndex(), normalize(context.getPosition())]
+        carousel.next()
+        const next = [carousel.getIndex(), normalize(context.getPosition())]
+        carousel.prev()
+        const previous = [carousel.getIndex(), normalize(context.getPosition())]
+        return { first, next, previous }
+      })
+      expect(navigation.first).toEqual([0, 0])
+      expect(navigation.next).toEqual(model.sizes.length > 1 ? [1, model.sizes[0]] : [0, 0])
+      expect(navigation.previous).toEqual([0, 0])
+    } finally { await page.evaluate(() => window.focusFixture?.carousel.destroy()) }
+  })
+}

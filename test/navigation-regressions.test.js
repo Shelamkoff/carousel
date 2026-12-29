@@ -2892,3 +2892,68 @@ test('queued lazy observation does not announce a slide converted to eager', t =
   assert.deepEqual(events, [1])
   assert.equal(target.innerHTML, 'Lazy again')
 })
+
+test('focus inside oversized geometry moves the physical viewport without selecting another slide', async t => {
+  for (const { sizes, loop } of [
+    { sizes: [720, 1200], loop: false },
+    { sizes: [720, 1200], loop: true },
+    { sizes: [1200], loop: false },
+    { sizes: [1200], loop: true },
+  ]) {
+    const mounted = mount(360, sizes.length, { loop, transitionDuration: 0,
+      geometry: { name: 'oversized', measure() {
+        let offset = 0
+        return { slides: sizes.map(size => { const slide = { offset, size }; offset += size; return slide }) }
+      } },
+    })
+    const { carousel, viewport, track } = mounted
+    t.after(() => carousel.destroy())
+    viewport.getBoundingClientRect = () => ({ left: 0, right: 360, width: 360 })
+    const focus = async (index, inset) => {
+      const slide = carousel.getSlideElement(index)
+      const input = new Element('input')
+      input.ownerDocument = document
+      input.getRootNode = () => document
+      input.getBoundingClientRect = () => {
+        const offset = carousel.getRenderState().slides.find(slot => slot.element === slide && !slot.isCopy).offset
+        const left = offset + inset
+        return { left, right: left + 40, width: 40 }
+      }
+      slide.getBoundingClientRect = () => {
+        const offset = carousel.getRenderState().slides.find(slot => slot.element === slide && !slot.isCopy).offset
+        return { left: offset, right: offset + sizes[index], width: sizes[index] }
+      }
+      slide.appendChild(input)
+      document.activeElement = input
+      viewport.dispatchEvent({ type: 'focusin', target: input, composedPath: () => [input, slide, track, viewport] })
+      viewport.scrollLeft = 200
+      await Promise.resolve()
+      const rect = input.getBoundingClientRect()
+      assert.ok(rect.left >= -0.5 && rect.right <= 360.5, `${loop}: ${index}, ${inset}, ${JSON.stringify(rect)}`)
+      assert.equal(carousel.getIndex(), index)
+      assert.equal(carousel.getRenderState().selectedIndex, index)
+      assert.equal(viewport.scrollLeft, 0)
+    }
+    for (let index = 0; index < sizes.length; index++) {
+      await focus(index, 8)
+      await focus(index, sizes[index] - 48)
+    }
+    for (let index = sizes.length - 1; index >= 0; index--) {
+      await focus(index, sizes[index] - 48)
+      await focus(index, 8)
+    }
+    // Logical navigation must continue to use normal snap destinations.
+    await focus(sizes.length - 1, sizes.at(-1) - 48)
+    carousel.goTo(0)
+    assert.equal(carousel.getIndex(), 0)
+    assert.equal(carousel.getRenderState().position % carousel.getNavigationGeometry().loopLength, 0)
+    if (sizes.length > 1) {
+      carousel.next()
+      assert.equal(carousel.getIndex(), 1)
+      carousel.prev()
+      assert.equal(carousel.getIndex(), 0)
+    }
+    carousel.destroy()
+  }
+  t.after(() => { document.activeElement = document.body })
+})

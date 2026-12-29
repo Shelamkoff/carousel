@@ -60,6 +60,9 @@ export class Carousel {
   #queuedNavigation = null
   #focusHandler = null
   #focusRequest = null
+  // Oversized content can require a coordinate beyond the usual snap range.
+  // Keep the focused logical slide selected; #position remains the only coordinate.
+  #withinSlideFocusIndex = null
   #renderState = null
   #renderSerial = 0
   #resetSerial = 0
@@ -253,9 +256,45 @@ export class Carousel {
         this.#applyResize(this.#pendingResizeStep ?? this.#step())
         if (!current() || this.#navigationEpoch !== epoch) return
       }
-      this.#navigate(Number(slide.dataset.index), undefined, undefined, undefined, 0)
-      if (current()) { viewport.scrollLeft = 0; viewport.scrollTop = 0 }
+      const index = Number(slide.dataset.index)
+      const oversized = () => this.#geometry?.slides[index]?.size > this.#geometry.viewportSize
+      if (!oversized() || this.getIndex() !== index) {
+        this.#navigate(index, undefined, undefined, undefined, 0)
+      }
+      if (!current()) return
+      viewport.scrollLeft = 0
+      viewport.scrollTop = 0
+      // The snap reveals the card, but a very wide/tall card may still clip
+      // its focused child. Move the same physical position within that card,
+      // not the browser's independent native overflow scroll.
+      if (oversized() && this.getIndex() === index && !this.#queuedNavigation
+        && this.#navigationEpoch <= epoch + 1 && !this.#animating && !this.#scrollMotion) {
+        this.#revealWithinSlide(index, viewport, slide, focused, size, start, end)
+      }
     })
+  }
+
+  #revealWithinSlide(index, viewport, slide, focused, size, start, end) {
+    const bounds = viewport.getBoundingClientRect()
+    const card = slide.getBoundingClientRect()
+    const control = focused.getBoundingClientRect()
+    if (bounds[size] <= 0 || card[size] <= bounds[size]) return
+    // Align only as much as required, keeping the visible window within the
+    // focused card. The ratio also handles scaled ancestor CSS coordinates.
+    let delta = 0
+    if (control[size] > bounds[size]) {
+      // For a child larger than the viewport, reveal the overlapping edge.
+      if (control[end] <= bounds[start]) delta = control[end] - bounds[end]
+      else if (control[start] >= bounds[end]) delta = control[start] - bounds[start]
+    } else if (control[start] < bounds[start]) delta = control[start] - bounds[start]
+    else if (control[end] > bounds[end]) delta = control[end] - bounds[end]
+    if (Math.abs(delta) <= 0.5) return
+    const inside = Math.max(card[start] - bounds[start], Math.min(delta, card[end] - bounds[end]))
+    const offset = inside * this.#geometry.viewportSize / bounds[size]
+    if (!Number.isFinite(offset) || Math.abs(offset) <= 1e-9) return
+    this.#withinSlideFocusIndex = index
+    this.#position += offset
+    this.#render()
   }
 
   /** @param {number} [previousStep] @param {number} [targetIndex] */
@@ -310,6 +349,7 @@ export class Carousel {
   }
 
   #initLoop() {
+    this.#withinSlideFocusIndex = null
     this.#geometry = this.#trackRenderer.getNavigationGeometry()
     const N = this.#slideManager.getSlideCount()
     if (this.#resolvedOptions.loop && N > 0) {
@@ -329,7 +369,7 @@ export class Carousel {
    */
   #render(clamp = true, phase = this.#animating ? 'animation' : this.#scrollMotion ? 'scroll' : 'idle') {
     if (this.#destroyed) return false
-    if (!this.#loop && clamp) {
+    if (!this.#loop && clamp && this.#withinSlideFocusIndex === null) {
       const maxPos = this.#trackRenderer.getNavigationGeometry()?.maxPosition ?? 0
       this.#position = Math.max(0, Math.min(this.#position, maxPos))
     }
@@ -502,6 +542,7 @@ export class Carousel {
       const elapsed = Math.max(0, Math.min(100, now - previousTime))
       previousTime = now
       const previous = this.getIndex()
+      this.#withinSlideFocusIndex = null
       this.#position += velocity * (elapsed / 1000)
       if (this.#loop) this.#position = geometry.normalize(this.#position)
       else this.#position = Math.max(0, Math.min(this.#position, geometry.maxPosition))
@@ -703,6 +744,7 @@ export class Carousel {
         if (this.#destroyed) return
         const epoch = this.#stopAllAnimations()
         if (this.#destroyed || this.#navigationEpoch !== epoch) return
+        this.#withinSlideFocusIndex = null
         this.#position = pos
         this.#render()
       },
@@ -712,6 +754,7 @@ export class Carousel {
         if (!Number.isFinite(pos)) throw new TypeError('Carousel drag position must be finite')
         if (this.#scrollMotion) this.#stopAllAnimations()
         if (this.#destroyed) return
+        this.#withinSlideFocusIndex = null
         this.#position = pos
         this.#render(false, 'drag')
       },
@@ -857,6 +900,8 @@ export class Carousel {
         : this.#geometry.indexToPosition(index)
       if (Math.abs(targetPos - this.#position) > 0.01) {
         this.#animateSnapBack(index, durationOverride ?? this.#duration())
+      } else {
+        this.#withinSlideFocusIndex = null
       }
       return
     }
@@ -873,6 +918,7 @@ export class Carousel {
     })
     if (this.#destroyed || this.#navigationEpoch !== epoch) return
 
+    this.#withinSlideFocusIndex = null
     // Gesture navigation is anchored to pointerdown. Using the already
     // dragged position for a directed delta can add an entire revolution.
     const targetPos = loop
@@ -1044,6 +1090,7 @@ export class Carousel {
       this.#applyResize(this.#pendingResizeStep ?? this.#step())
       if (this.#destroyed || this.#navigationEpoch !== epoch) return
     }
+    this.#withinSlideFocusIndex = null
     const count = this.#slideManager.getSlideCount()
     // Keep the logical destination even when a hidden viewport has zero step.
     const targetIndex = this.#loop
@@ -1135,6 +1182,7 @@ export class Carousel {
   }
 
   getIndex() {
+    if (this.#withinSlideFocusIndex !== null) return this.#withinSlideFocusIndex
     if (!this.#geometry || this.#geometry.loopLength === 0) return this.#selectedIndex
     return this.#geometry.positionToIndex(this.#position, !!this.#loop)
   }
@@ -1386,6 +1434,7 @@ export class Carousel {
     this.#idleNotification = null
     this.#pendingSelection = null
     this.#focusRequest = null
+    this.#withinSlideFocusIndex = null
     this.#trackRenderer.getViewport()?.removeEventListener('focusin', this.#focusHandler, true)
     this.#focusHandler = null
     this.#stopAllAnimations()
