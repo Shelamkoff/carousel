@@ -21,6 +21,12 @@ class Element {
     return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] ?? null
   }
   width = null
+  height = 20
+  cloneNode() {
+    const copy = new Element()
+    copy.style = { ...this.style }; copy.dataset = { ...this.dataset }; copy.height = this.height
+    return copy
+  }
   classList = { add() {}, remove() {}, toggle() {} }
   setAttribute() {}
   appendChild(child) { this.children.push(child); child.parentNode = this; return child }
@@ -34,17 +40,17 @@ class Element {
   }
   set innerHTML(value) { this.children.forEach(child => { child.parentNode = null }); this.children = []; this.markup = value }
   get offsetWidth() { return this.width ?? this.parentNode?.offsetWidth ?? 0 }
-  get offsetHeight() { return 20 }
-  get scrollHeight() { return 20 }
+  get offsetHeight() { return this.height }
+  get scrollHeight() { return this.height }
 }
 const observers = new Set(), frames = new Map()
 let sequence = 0
 globalThis.HTMLElement = Element
 globalThis.document = { createElement: () => new Element() }
 globalThis.ResizeObserver = class {
-  constructor(callback) { this.callback = callback; observers.add(this) }
-  observe() {}
-  disconnect() { observers.delete(this) }
+  constructor(callback) { this.callback = callback; this.targets = new Set(); observers.add(this) }
+  observe(target) { this.targets.add(target) }
+  disconnect() { this.targets.clear(); observers.delete(this) }
 }
 globalThis.requestAnimationFrame = callback => { const id = ++sequence; frames.set(id, callback); return id }
 globalThis.cancelAnimationFrame = id => frames.delete(id)
@@ -182,4 +188,110 @@ test('an already queued canceled frame cannot steal a successor mount resize', t
   assert.equal(renderer.slideWidth, 360)
   assert.deepEqual(renderer.getSlideElements().map(slide => slide.style.width), ['360px', '360px'])
   assert.deepEqual(previous, [640], 'only the successor frame may publish its resize')
+})
+
+
+test('custom copy height belongs to visible-ever slots and its current observer generation', t => {
+  const host = new Element(); host.width = 640
+  const renderer = new TrackRenderer()
+  t.after(() => renderer.destroy())
+  let fail = false
+  const layout = {
+    name: 'copy-height',
+    visibleSlides: 2.5,
+    render({ position, slides }) {
+      if (fail) return []
+      return slides.map(slot => ({
+        offset: slot.isCopy ? (position === 0 && slot.index === 0 && slot.copy === 1 ? 300 : 2000) : slot.offset,
+        size: slot.isCopy ? (position === 2 && slot.index === 0 && slot.copy === 1 ? 0 : 80) : slot.size,
+      }))
+    },
+  }
+  renderer.build(host, slides, { slidesPerView: 2.5, gap: 0, loop: true, layout })
+  const originals = renderer.getSlideElements()
+  const copies = renderer.getPositionElements().slice(originals.length)
+  const [owned, hidden] = copies
+  owned.height = 75
+  hidden.height = 200
+  const observer = [...observers][1]
+  assert.equal(observer.targets.has(owned), true)
+  assert.equal(observer.targets.has(hidden), true)
+
+  renderer.renderPosition(0, {})
+  frame()
+  assert.equal(renderer.getTrack().style.height, '75px')
+  renderer.renderPosition(1, {})
+  observe(); frame()
+  assert.equal(renderer.getTrack().style.height, '75px', 'height must not jump when an owned copy moves offscreen')
+  owned.height = 35
+  observer.callback([{ target: owned }]); frame()
+  assert.equal(renderer.getTrack().style.height, '35px', 'owned copies can shrink')
+  hidden.height = 300
+  observer.callback([{ target: hidden }]); frame()
+  assert.equal(renderer.getTrack().style.height, '35px', 'a never-visible copy cannot inflate the track')
+
+  owned.height = 300
+  renderer.renderPosition(2, {})
+  observer.callback([{ target: owned }]); frame()
+  assert.equal(renderer.getTrack().style.height, '20px', 'a zero-sized copy cannot inflate the track')
+  owned.height = 35
+  renderer.renderPosition(1, {})
+  observer.callback([{ target: owned }]); frame()
+  assert.equal(renderer.getTrack().style.height, '35px')
+
+  assert.equal(renderer.refreshCopies(), true)
+  const replacement = renderer.getPositionElements().slice(originals.length)
+  const currentObserver = [...observers][1]
+  assert.notEqual(currentObserver, observer)
+  assert.ok(replacement.every(copy => currentObserver.targets.has(copy)))
+  assert.ok(copies.every(copy => !currentObserver.targets.has(copy)))
+  renderer.renderPosition(1, {})
+  currentObserver.callback([]); frame()
+  assert.equal(renderer.getTrack().style.height, '20px', 'the replacement generation starts with originals')
+  replacement[0].height = 60
+  observer.callback([{ target: owned }]); frame()
+  assert.equal(renderer.getTrack().style.height, '20px', 'retired observer cannot publish copy height')
+  renderer.renderPosition(0, {})
+  frame()
+  assert.equal(renderer.getTrack().style.height, '60px')
+
+  fail = true
+  const failures = []
+  renderer.onLayoutError(name => failures.push(name))
+  renderer.renderPosition(1, {})
+  frame()
+  assert.deepEqual(failures, ['copy-height'])
+  assert.equal(renderer.getTrack().style.height, '20px', 'fallback stops using custom copy heights')
+
+  renderer.destroy()
+  currentObserver.callback([]); frame()
+  assert.equal(observers.size, 0)
+  assert.equal(frames.size, 0)
+})
+
+
+test('a detached zero-width custom carousel does not retain a copy before it can be visible', t => {
+  const host = new Element(); host.width = 0
+  const renderer = new TrackRenderer()
+  t.after(() => renderer.destroy())
+  const layout = {
+    name: 'detached-copy-height',
+    visibleSlides: 2.5,
+    render: ({ slides }) => slides.map(slot => ({
+      offset: slot.isCopy && slot.copy === 1 && slot.index === 0 ? -10 : slot.offset,
+      size: slot.isCopy ? 80 : slot.size,
+    })),
+  }
+  renderer.build(host, slides, { slidesPerView: 2.5, gap: 0, loop: true, layout })
+  const copy = renderer.getPositionElements()[slides.length]
+  copy.height = 100
+  renderer.renderPosition(0, {})
+  observe(); frame()
+  assert.equal(renderer.getTrack().style.height, '20px')
+  host.width = 360
+  observe(); frame()
+  renderer.renderPosition(0, {})
+  frame()
+  assert.equal(renderer.getTrack().style.height, '100px')
+  renderer.destroy()
 })

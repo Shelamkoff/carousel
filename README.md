@@ -442,6 +442,8 @@ The layout changes presentation using the measured navigation geometry. Optional
 
 An invalid return or throwing callback emits `layout:error` and uses the unmodified measured slots until the next rebuild. The whole return is validated before any geometry is applied. Treat the callback as a pure calculation: avoid layout reads, asynchronous work and DOM changes inside it.
 
+For horizontal custom layouts in loop mode, the content-driven track height includes originals and positive-sized visual copies that have intersected the viewport at least once in the current layout generation. Their measured heights continue to participate until the copy/layout rebuild, so passing a copy out of view does not by itself shrink the track. Content resize can shrink or grow it. Never-visible and zero-width copies do not inflate the height; standard and vertical layouts keep their existing sizing rules.
+
 ### Effects on slide contents
 
 ```js

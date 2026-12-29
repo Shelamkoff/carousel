@@ -19,6 +19,8 @@ export class TrackRenderer {
   #slideElements = []
   /** @type {HTMLElement[]} */
   #copies = []
+  /** @type {Set<HTMLElement>} Custom loop copies that have intersected the viewport. */
+  #heightCopies = new Set()
   /** @type {import('./types').SlideData[]} */
   #sourceSlides = []
   /** @type {Array<import('./types').SlideData['content']>} */
@@ -131,6 +133,7 @@ export class TrackRenderer {
     const revision = this.#revision
     const retired = this.#copies
     this.#copies = []
+    this.#heightCopies.clear()
     this.#slotInputs = null
     // Custom element callbacks may rebuild or destroy while copies detach.
     // Retire the complete old set without touching a nested rebuild's copies.
@@ -215,6 +218,9 @@ export class TrackRenderer {
     })
     this.#slideResizeObserver = observer
     for (const slide of this.#slideElements) observer.observe(slide)
+    if (this.#usesCustomCopyHeight()) {
+      for (const copy of this.#copies) observer.observe(copy, { box: 'border-box' })
+    }
   }
 
   #scheduleObservedLayout() {
@@ -426,6 +432,10 @@ export class TrackRenderer {
     return this.#revision === revision
   }
 
+  #usesCustomCopyHeight() {
+    return this.#isLoop && !this.#vertical && typeof this.#layoutOptions.layout === 'object'
+  }
+
   #updateTrackHeight() {
     if (!this.#track) return
     if (this.#vertical) {
@@ -438,6 +448,12 @@ export class TrackRenderer {
     let maxH = 0
     for (const el of this.#slideElements) {
       maxH = Math.max(maxH, el.offsetHeight || el.scrollHeight)
+    }
+    // A numeric layout may give a decorative copy a narrower width than
+    // its original. Include copies that have actually entered the viewport;
+    // retain their contribution across navigation until this layout is rebuilt.
+    for (const copy of this.#heightCopies) {
+      if (copy.style.width !== '0px') maxH = Math.max(maxH, copy.offsetHeight || copy.scrollHeight)
     }
     const height = maxH + 'px'
     if (this.#track.style.height !== height) this.#track.style.height = height
@@ -454,6 +470,11 @@ export class TrackRenderer {
     const revision = ++this.#revision
     this.#lastSlots = null
     this.#configureCopies(this.#layoutOptions.visibleSlides ?? this.#slidesPerView)
+    if (this.#revision !== revision) return false
+    if (this.#usesCustomCopyHeight()) {
+      this.#setupSlideResizeObserver()
+      this.#scheduleObservedLayout()
+    }
     return this.#revision === revision
   }
 
@@ -538,6 +559,12 @@ export class TrackRenderer {
     }
     if (this.#revision !== revision) return false
     this.#track.style.transform = 'none'
+    const trackCopyHeight = this.#usesCustomCopyHeight() && !this.#failedLayout
+    let heightChanged = false
+    if (!trackCopyHeight && this.#heightCopies.size) {
+      this.#heightCopies.clear()
+      heightChanged = true
+    }
     for (const slot of slots) {
       const el = slot.element
       if (layout !== 'standard') {
@@ -548,8 +575,15 @@ export class TrackRenderer {
       }
       el.style.transform = this.#vertical
         ? `translate3d(0, ${slot.offset}px, 0)` : `translate3d(${slot.offset}px, 0, 0)`
+      if (trackCopyHeight && slot.isCopy && slot.size > 0 && this.#lastViewportSize > 0
+        && slot.offset < this.#lastViewportSize && slot.offset + slot.size > 0
+        && !this.#heightCopies.has(el)) {
+        this.#heightCopies.add(el)
+        heightChanged = true
+      }
     }
     this.#lastSlots = slots
+    if (heightChanged) this.#scheduleObservedLayout()
     return true
   }
 
@@ -671,6 +705,7 @@ export class TrackRenderer {
     this.#lastSlots = null
     this.#slotInputs = null
     this.#copies = []
+    this.#heightCopies.clear()
     this.#root = null
     this.#viewport = null
     this.#track = null
