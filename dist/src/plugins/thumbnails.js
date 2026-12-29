@@ -64,7 +64,9 @@ export function createThumbnails(options = {}) {
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
     const focus = captureNavigationFocus(container, thumbEls)
-    container.replaceChildren()
+    const previousContainer = container
+    focus.edit(() => previousContainer.replaceChildren())
+    if (ctx !== owner || container !== previousContainer) return
     thumbEls = []
     thumbImages = []
     thumbSources = []

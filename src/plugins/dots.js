@@ -68,7 +68,9 @@ export function createDots(options = {}) {
     const document = container.ownerDocument ?? globalThis.document
     const focus = captureNavigationFocus(container, dotEls)
     const previousTarget = dotTargets[focus.index]
-    container.replaceChildren()
+    const previousContainer = container
+    focus.edit(() => previousContainer.replaceChildren())
+    if (ctx !== owner || container !== previousContainer) return
     dotEls = []
 
     const targets = getTargets()

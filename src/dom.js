@@ -122,14 +122,49 @@ export function captureNavigationFocus(container, controls) {
   const focused = root?.activeElement
   const index = controls.indexOf(focused)
   const previousDocumentFocus = document?.activeElement
+  const owned = index >= 0 && document?.hasFocus?.() !== false
+  const ancestors = []
+  const roots = new Set()
+  if (owned) {
+    roots.add(root)
+    // The owning root can lead back through closed shadow ancestors. A
+    // sibling control can have the same retargeted document activeElement.
+    for (let tree = root; tree?.host;) {
+      tree = tree.host.getRootNode()
+      if (tree?.host) ancestors.push({ root: tree, element: tree.activeElement })
+      roots.add(tree)
+    }
+    roots.add(document)
+  }
+  let redirectedRoot = null, redirectedElement = null
+  function rememberFocus(event) {
+    const tree = event.currentTarget
+    if (tree.activeElement && tree.activeElement === event.target) {
+      redirectedRoot = tree
+      redirectedElement = tree.activeElement
+    }
+  }
   return {
     index,
+    edit(callback) {
+      // Moving focus to a focusable ancestor host can preserve the entire
+      // retargeted path. Watch actual focus only while retiring controls.
+      try {
+        for (const tree of roots) tree?.addEventListener?.('focusin', rememberFocus, true)
+        callback()
+      } finally {
+        for (const tree of roots) tree?.removeEventListener?.('focusin', rememberFocus, true)
+      }
+    },
     restore(replacement) {
-      if (index < 0 || !replacement) return
+      if (!owned || !replacement || document?.hasFocus?.() === false) return
       const active = root?.activeElement
       const documentFocus = document?.activeElement
+      const redirected = redirectedRoot !== null && redirectedRoot.activeElement === redirectedElement
       if ((!active || active === focused || active === document?.body)
-        && (!documentFocus || documentFocus === previousDocumentFocus || documentFocus === document?.body)) {
+        && (!documentFocus || documentFocus === previousDocumentFocus || documentFocus === document?.body)
+        && ancestors.every(({ root, element }) => !root.activeElement || root.activeElement === element)
+        && !redirected) {
         replacement.focus({ preventScroll: true })
       }
     },
