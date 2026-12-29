@@ -435,8 +435,10 @@ export class Carousel {
   #handleBreakpointChange() {
     // Breakpoint and ResizeObserver notifications describe the same resize.
     // If the breakpoint arrives first, settle an active decorative transition
-    // to its pending destination just as the viewport resize path does.
-    const settlingTransition = this.#animating && this.#viewportTransition !== null
+    // or custom-geometry navigation just as the viewport resize path does.
+    // A snapback has no pending slide change (its origin and target coincide).
+    const settlingTransition = this.#animating && (this.#viewportTransition !== null
+      || (this.#resolvedOptions.geometry !== undefined && this.#prevIndex !== this.#selectedIndex))
     const oldIdx = settlingTransition ? this.#selectedIndex : this.#collectionIndex()
     const logical = this.#scrollMotion ? this.#geometry.logicalPosition(this.#position, !!this.#loop) : null
     // Do not publish the pending destination to a transition cleanup that

@@ -3060,3 +3060,65 @@ test('decorative transition cleanup can supersede breakpoint settlement with an 
     assert.deepEqual(events, [['idle', 0, 'cancel']])
   } finally { carousel?.destroy(); window.matchMedia = matchMedia }
 })
+
+
+for (const scenario of [
+  { geometry: true, order: 'observer-first', snapBack: false, expected: 2 },
+  { geometry: true, order: 'media-first', snapBack: false, expected: 2 },
+  { geometry: true, order: 'media-first', snapBack: false, expected: 2, limit: true },
+  { geometry: false, order: 'media-first', snapBack: false, expected: 0 },
+  { geometry: true, order: 'media-first', snapBack: true, expected: 0 },
+]) {
+  const { geometry, order, snapBack, expected, limit = false } = scenario
+  test(`responsive physical navigation settles only the promised destination: geometry ${geometry}, ${order}, snapback ${snapBack}, limit ${limit}`, async () => {
+    const original = window.matchMedia
+    let matches = false
+    const listeners = new Set()
+    window.matchMedia = query => query.includes('min-width') ? {
+      get matches() { return matches },
+      addEventListener(type, cb) { if (type === 'change') listeners.add(cb) },
+      removeEventListener(type, cb) { if (type === 'change') listeners.delete(cb) },
+    } : { matches: false, addEventListener() {}, removeEventListener() {} }
+
+    const probe = { name: 'geometry-resize-probe', install(ctx) { this.ctx = ctx } }
+    try {
+      const { carousel, host } = mount(280, 5, {
+        transition: 'slide', transitionDuration: 200, breakpoints: { 500: { slidesPerView: 2.8 } },
+        plugins: [probe],
+        ...(geometry ? { geometry: { name: 'unequal-widths', measure({ viewportSize, slidesPerView }) {
+          let offset = 0
+          const slides = [.8, .9, 1.1, .7, .9].map(ratio => {
+            const size = ratio * viewportSize
+            const slide = { offset, size }
+            offset += size
+            return slide
+          })
+          return { slides, ...(limit && slidesPerView > 1 ? { maxPosition: viewportSize } : {}) }
+        } } } : {}),
+      })
+      try {
+        const events = []
+        carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+        carousel.on('slide:change', ({ index, prevIndex }) => events.push(['change', prevIndex, index]))
+        carousel.on('motion:idle', ({ index, reason }) => events.push(['idle', index, reason]))
+        if (snapBack) { probe.ctx.setPositionDrag(80); probe.ctx.snapBack(0) }
+        else carousel.goTo(limit ? 4 : 2)
+        frame(limit ? 5 : 10)
+        assert.equal(carousel.getIndex(), 0)
+        host.width = 560
+        matches = true
+        const media = () => { for (const listener of [...listeners]) listener({ matches }) }
+        const observer = () => { ResizeObserver.flush(); frame(16) }
+        if (order === 'media-first') { media(); observer() }
+        else { observer(); media() }
+        frame(300)
+        await Promise.resolve()
+        assert.equal(carousel.getIndex(), expected)
+        assert.ok(Math.abs(carousel.getRenderState().position - (expected === 2 ? (limit ? 560 : 952) : 0)) < 1e-8)
+        assert.deepEqual(events, expected === 2
+          ? [['end', 2], ['change', 0, 2], ['idle', 2, 'complete']]
+          : [['idle', 0, 'cancel']])
+      } finally { carousel.destroy() }
+    } finally { window.matchMedia = original }
+  })
+}

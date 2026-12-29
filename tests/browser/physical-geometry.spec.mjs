@@ -157,3 +157,63 @@ for (const hook of ['measure', 'error']) {
     expect(result.errors).toBe(hook === 'error' ? 1 : 0)
   })
 }
+
+test('native responsive breakpoint settles a pending variable-geometry positional navigation', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 800 })
+  await page.clock.install()
+  await page.evaluate(async () => {
+    const { Carousel } = await import('/src/index.js')
+    const host = document.createElement('div')
+    host.style.width = '100%'
+    document.body.append(host)
+    const carousel = new Carousel(host, [.8, .9, 1.1, .7, .9].map((ratio, id) => ({
+      id, meta: { ratio }, content: '<article style="height:100px">Card</article>',
+    })), {
+      transition: 'slide', transitionDuration: 4000, gap: 0,
+      breakpoints: { 1000: { slidesPerView: 2.8 } },
+      geometry: { name: 'responsive-unequal-cards', measure({ viewportSize, slides }) {
+        let offset = 0
+        return { slides: slides.map(slide => {
+          const size = viewportSize * slide.meta.ratio
+          const record = { offset, size }; offset += size; return record
+        }) }
+      } },
+    })
+    const events = [], resizes = []
+    carousel.on('resize', ({ slidesPerView }) => resizes.push(slidesPerView))
+    carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+    carousel.on('slide:change', ({ index, prevIndex }) => events.push(['change', prevIndex, index]))
+    window.physical = { carousel, host, events, resizes, originals: carousel.getSlideElements() }
+    carousel.goTo(2)
+  })
+  await page.clock.runFor(40)
+  expect(await page.evaluate(() => physical.carousel.getIndex())).toBe(0)
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await expect.poll(async () => {
+    await page.clock.runFor(20)
+    return page.evaluate(() => physical.resizes.includes(2.8))
+  }).toBe(true)
+  const read = () => page.evaluate(() => {
+    const { carousel, host, originals, events } = physical
+    const model = carousel.getNavigationGeometry()
+    const viewport = host.querySelector('.carousel__viewport').getBoundingClientRect()
+    const card = carousel.getSlideElement(2).getBoundingClientRect()
+    return {
+      index: carousel.getIndex(), phase: carousel.getRenderState().phase,
+      position: carousel.getRenderState().position,
+      expectedPosition: model.indexToPosition(2),
+      paintedOffset: card.left - viewport.left,
+      retained: originals.every((slide, index) => slide === carousel.getSlideElement(index)),
+      events: [...events],
+    }
+  })
+  const settled = await read()
+  expect(settled).toMatchObject({
+    index: 2, phase: 'idle', retained: true, events: [['end', 2], ['change', 0, 2]],
+  })
+  expect(settled.position).toBeCloseTo(settled.expectedPosition, 6)
+  expect(settled.paintedOffset).toBeCloseTo(0, 1)
+  await page.clock.runFor(4200)
+  expect(await read()).toEqual(settled)
+  await page.evaluate(() => physical.carousel.destroy())
+})
