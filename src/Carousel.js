@@ -316,15 +316,7 @@ export class Carousel {
       }
       this.#initLoop()
       this.#selectedIndex = idx
-      this.#position = this.#geometry.indexToPosition(idx, !!this.#loop)
-      if (logical !== null && this.#geometry.count) {
-        // Keep the fractional location when responsive measurements change.
-        // This also works for unequal physical distances between snap points.
-        const lower = Math.min(Math.floor(logical), this.#geometry.count - 1)
-        const start = this.#geometry.snapPoints[lower]
-        const end = this.#geometry.snapPoints[lower + 1] ?? this.#geometry.loopLength
-        this.#position = start + (end - start) * (logical - lower)
-      }
+      this.#restoreResponsivePosition(idx, logical)
       if (!this.#render()) return
       this.#selectedIndex = this.getIndex()
       this.#rebuilding = false
@@ -332,6 +324,17 @@ export class Carousel {
     }
     if (this.#resolvedOptions.geometry) this.#dispatchEvents(apply, true)
     else apply()
+  }
+
+  #restoreResponsivePosition(index, logical) {
+    this.#position = this.#geometry.indexToPosition(index, !!this.#loop)
+    if (logical === null || !this.#geometry.count) return
+    // Keep the fractional location when responsive measurements change.
+    // This also works for unequal physical distances between snap points.
+    const lower = Math.min(Math.floor(logical), this.#geometry.count - 1)
+    const start = this.#geometry.snapPoints[lower]
+    const end = this.#geometry.snapPoints[lower + 1] ?? this.#geometry.loopLength
+    this.#position = start + (end - start) * (logical - lower)
   }
 
   /** @returns {number} resolved slidesPerScroll */
@@ -431,6 +434,7 @@ export class Carousel {
 
   #handleBreakpointChange() {
     const oldIdx = this.#collectionIndex()
+    const logical = this.#scrollMotion ? this.#geometry.logicalPosition(this.#position, !!this.#loop) : null
     const selection = this.#beginCollectionSelection(oldIdx)
     try {
       this.#dispatchEvents(() => {
@@ -445,7 +449,7 @@ export class Carousel {
         this.#trackRenderer.rebuild(this.#slideManager.getSlides(), this.#trackLayout())
         if (this.#destroyed || this.#navigationEpoch !== epoch) return
         this.#initLoop()
-        this.#position = this.#geometry.indexToPosition(oldIdx, !!this.#loop)
+        this.#restoreResponsivePosition(oldIdx, logical)
         this.#selectedIndex = oldIdx
         this.#endCollectionSelection(selection)
         if (!this.#render()) return

@@ -318,3 +318,31 @@ for (const swipeFirst of [true, false]) {
     })
   }
 }
+
+test('viewport breakpoint changes retain the fractional continuous scroll coordinate', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 800 })
+  await mount(page, { options: { slidesPerView: 1, gap: 0,
+    breakpoints: { 1000: { slidesPerView: 2 } } }, scroll: { speed: 100 } })
+  await page.clock.runFor(400)
+  const before = await page.evaluate(() => {
+    const { carousel } = window.fixture
+    carousel.on('resize', ({ slidesPerView }) => {
+      if (slidesPerView === 2 && window.breakpointFrame === undefined) {
+        window.breakpointFrame = {
+          position: carousel.getRenderState().position,
+          step: carousel.getNavigationGeometry().step,
+        }
+      }
+    })
+    return { position: carousel.getRenderState().position, step: carousel.getNavigationGeometry().step }
+  })
+  expect(before.position).toBeGreaterThan(30)
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await page.clock.runFor(50)
+  const after = await page.evaluate(() => window.breakpointFrame)
+  expect(after).toBeDefined()
+  const expected = before.position / before.step * after.step
+  expect(after.position).toBeGreaterThan(expected - 1)
+  expect(after.position).toBeLessThan(expected + 5)
+  expect(await read(page)).toMatchObject({ running: true, phase: 'scroll' })
+})

@@ -560,3 +560,48 @@ test('cleanup errors identify their retired source rather than another current s
   assert.equal(sources[2], broken)
   assert.deepEqual(errors[2], { index: 0, source: 'broken', phase: 'render', message: 'Factory failed', current: 'broken' })
 })
+
+for (const loop of [false, true]) {
+  test(`continuous scrolling preserves its fractional slide position across responsive breakpoint changes (loop=${loop})`, async t => {
+    const matchMedia = window.matchMedia
+    let matches = false
+    const listeners = new Set()
+    window.matchMedia = query => query === '(min-width: 600px)' ? {
+      get matches() { return matches },
+      addEventListener(_type, listener) { listeners.add(listener) },
+      removeEventListener(_type, listener) { listeners.delete(listener) },
+    } : matchMedia(query)
+    t.after(() => { window.matchMedia = matchMedia })
+
+    const scroll = createAutoScroll({ speed: 200, pauseOnHover: false, pauseOnFocus: false })
+    const { carousel } = createCarousel(t, { loop, slidesPerView: 1,
+      breakpoints: { 600: { slidesPerView: 2 } }, plugins: [scroll] },
+      ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, content: id })))
+    assert.equal(scroll.getState().running, true)
+    frame(100)
+    frame(100)
+    frame(100)
+    const before = carousel.getRenderState()
+    assert.equal(before.position, 460)
+    assert.equal(carousel.getNavigationGeometry().step, 400)
+
+    matches = true
+    for (const listener of [...listeners]) listener()
+    assert.equal(carousel.getNavigationGeometry().step, 200)
+    assert.ok(Math.abs(carousel.getRenderState().position - 230) < 1e-8,
+      'responsive rebuild must retain the 1.15 logical slide coordinate')
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(scroll.getState().running, true)
+    frame(100)
+    assert.ok(Math.abs(carousel.getRenderState().position - 250) < 1e-8)
+
+    matches = false
+    for (const listener of [...listeners]) listener()
+    assert.equal(carousel.getNavigationGeometry().step, 400)
+    assert.ok(Math.abs(carousel.getRenderState().position - 500) < 1e-8)
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(scroll.getState().running, true)
+  })
+}
