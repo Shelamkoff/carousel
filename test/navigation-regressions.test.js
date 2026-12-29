@@ -2864,3 +2864,31 @@ test('responsive navigation rebuild restores focus to the matching destination',
     assert.equal(document.activeElement === group.children[1], true, selector)
   }
 })
+
+test('queued lazy observation does not announce a slide converted to eager', t => {
+  let deliver
+  const original = globalThis.IntersectionObserver
+  t.after(() => { globalThis.IntersectionObserver = original })
+  globalThis.IntersectionObserver = class {
+    constructor(callback) { deliver = element => callback([{ target: element, isIntersecting: true }]) }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const { carousel } = mount(100, 2, { loop: false })
+  t.after(() => carousel.destroy())
+  carousel.updateSlide(1, { lazy: true, content: 'Pending' })
+  carousel.use(createLazyLoad({ preload: 0 }))
+  const target = carousel.getSlideElement(1)
+  const events = []
+  carousel.on('slide:lazyload', event => events.push(event.index))
+  carousel.updateSlide(1, { lazy: false, content: 'Eager' })
+  assert.equal(carousel.getSlideElement(1), target)
+  assert.equal(target.innerHTML, 'Eager')
+  deliver(target)
+  assert.deepEqual(events, [])
+  carousel.updateSlide(1, { lazy: true, content: 'Lazy again' })
+  deliver(target)
+  assert.deepEqual(events, [1])
+  assert.equal(target.innerHTML, 'Lazy again')
+})

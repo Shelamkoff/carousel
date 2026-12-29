@@ -72,14 +72,14 @@ export function createLazyLoad(options = {}) {
     const context = ctx
     if (!context || el !== context.getSlideElement(idx)) return
     if (el.dataset.loaded === 'true' || el.dataset.loaded === 'error') return
-    if (!context.getSlide(idx)) return
+    if (!context.getSlide(idx)?.lazy) return
 
     // The core renderer owns content insertion, validation and error events.
     // Plugins must not reimplement markup rendering independently.
     const rendered = context.renderSlide(idx)
     // Rendering can invoke application callbacks that rebuild or destroy
     // the carousel. Do not publish a result for a stale slide element.
-    if (ctx !== context || el !== context.getSlideElement(idx)) return
+    if (ctx !== context || el !== context.getSlideElement(idx) || !context.getSlide(idx)?.lazy) return
     if (!rendered) {
       // false also means that a nested rebuild cancelled this operation.
       // Only the renderer's explicit error state is a failed lazy render.
@@ -173,7 +173,7 @@ export function createLazyLoad(options = {}) {
             // pending content. Do not remove that newer observation on cancel.
             const currentIndex = parseInt(el.dataset.index ?? '-1', 10)
             if (el.dataset.loaded === 'true' || el.dataset.loaded === 'error'
-              || el !== context.getSlideElement(currentIndex)) installedObserver.unobserve(el)
+              || el !== context.getSlideElement(currentIndex) || !context.getSlide(currentIndex)?.lazy) installedObserver.unobserve(el)
           }
         },
         { root: viewport, rootMargin, threshold: observerThreshold },
