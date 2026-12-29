@@ -258,3 +258,26 @@ test('legacy slideWidth affects promotion only, preserving wrap positions for ov
   const nodes = Array.from({ length: 4 }, (_, index) => ({ dataset: { index: String(index) }, style: {} }))
   assert.deepEqual(engine.getSlots(nodes, 50, 300, 150).map(slot => slot.x), [-50, 50, 150, 250])
 })
+
+test('long custom spacing does not hide a visible occurrence across the loop boundary', () => {
+  const slides = [{ offset: 0, size: 100 }, { offset: 800, size: 180 }, { offset: 900, size: 100 }]
+  const loopLength = 1000
+  const viewportSize = 400
+  const model = custom({ slides, loopLength }, { viewportSize })
+  const descriptors = slides.map((_, index) => ({ index }))
+  const positions = [0, 400, 600, 601, 700, 799, 800, 900, 999, -300, 1700]
+  for (const position of positions) {
+    const normalized = ((position % loopLength) + loopLength) % loopLength
+    const expected = slides.flatMap((slide, index) => [0, 1].map(cycle => ({
+      index, offset: slide.offset + cycle * loopLength - normalized, size: slide.size, cycle,
+    }))).filter(slot => slot.offset < viewportSize && slot.offset + slot.size > 0)
+    const actual = model.getSlots(descriptors, position, true)
+      .filter(slot => slot.offset < viewportSize && slot.offset + slot.size > 0)
+    assert.deepEqual(actual.map(({ index, size, offset }) => ({ index, size, offset })),
+      expected.map(({ index, size, offset }) => ({ index, size, offset })), `position ${position}`)
+    for (const [index, slot] of actual.entries()) {
+      assert.equal(slot.progress, slot.index + expected[index].cycle * slides.length - model.logicalPosition(position, true))
+      assert.equal(slot.isCopy, false)
+    }
+  }
+})

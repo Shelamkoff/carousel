@@ -217,3 +217,73 @@ test('native responsive breakpoint settles a pending variable-geometry positiona
   expect(await read()).toEqual(settled)
   await page.evaluate(() => physical.carousel.destroy())
 })
+
+test('a later loop occurrence enters the viewport across long custom spacing without a missing card', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { Carousel, createSlideEffect } = await import('/src/index.js')
+    const host = document.createElement('div')
+    host.style.width = '400px'
+    document.body.append(host)
+    const probe = { name: 'spacing-drag', install(ctx) { this.ctx = ctx } }
+    const effect = createSlideEffect({
+      name: 'spacing-progress',
+      create({ setStyle }) {
+        return { render(frame) {
+          for (const slot of frame.slides) setStyle(slot.element, '--probe-progress', String(slot.progress))
+        } }
+      },
+    })
+    const carousel = new Carousel(host, [0, 1, 2].map(id => ({
+      id, content: '<button style="height:100px;width:100%">Card ' + id + '</button>',
+    })), {
+      loop: true, gap: 0, transitionDuration: 0, plugins: [probe, effect],
+      geometry: { name: 'spaced-overlap', measure() {
+        return { slides: [{ offset: 0, size: 100 }, { offset: 800, size: 180 }, { offset: 900, size: 100 }], loopLength: 1000 }
+      } },
+    })
+    try {
+      const original = carousel.getSlideElement(0)
+      const input = original.querySelector('button')
+      const viewport = host.querySelector('.carousel__viewport')
+      let clicks = 0
+      input.addEventListener('click', () => clicks++)
+      const snapshots = []
+      for (const position of [600, 601, 700, 799, 800, -300, 1700]) {
+        probe.ctx.setPositionDrag(position)
+        const frame = carousel.getRenderState()
+        const slot = frame.slides.find(slot => slot.index === 0)
+        const bounds = viewport.getBoundingClientRect()
+        const rect = original.getBoundingClientRect()
+        const observed = Math.max(0, Math.min(rect.right, bounds.right) - Math.max(rect.left, bounds.left))
+        const sample = { position, visualSlots: frame.slides.length,
+          original: slot.element === original && !slot.isCopy && !slot.element.inert,
+          visible: slot.visible * slot.size, paintedVisible: observed,
+          offset: slot.offset, paintedOffset: rect.left - bounds.left,
+          progress: slot.progress, effectProgress: Number(original.style.getPropertyValue('--probe-progress')) }
+        if (position === 700) {
+          const hit = document.elementFromPoint(bounds.left + 350, bounds.top + 50)
+          sample.hitOriginal = hit === input
+          if (hit === input) hit.click()
+        }
+        snapshots.push(sample)
+      }
+      carousel.goTo(0)
+      return { snapshots, clicks, selected: carousel.getIndex(), retained: carousel.getSlideElement(0).querySelector('button') === input }
+    } finally { carousel.destroy(); host.remove() }
+  })
+  for (const sample of result.snapshots) {
+    const normalized = ((sample.position % 1000) + 1000) % 1000
+    const visible = Math.max(0, Math.min(100, 400 - (1000 - normalized)))
+    expect(sample.visualSlots).toBe(3)
+    expect(sample.original).toBe(true)
+    expect(sample.visible).toBeCloseTo(visible, 5)
+    expect(sample.paintedVisible).toBeCloseTo(visible, 1)
+    expect(sample.paintedOffset).toBeCloseTo(sample.offset, 1)
+    expect(sample.effectProgress).toBeCloseTo(sample.progress, 5)
+    if (visible > 0) expect(sample.offset).toBeCloseTo(1000 - normalized, 5)
+  }
+  expect(result.snapshots.find(sample => sample.position === 700).hitOriginal).toBe(true)
+  expect(result.clicks).toBe(1)
+  expect(result.selected).toBe(0)
+  expect(result.retained).toBe(true)
+})

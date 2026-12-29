@@ -272,6 +272,14 @@ export class NavigationGeometry {
         const shift = Math.floor((offset + this.#wrapSpans[index]) / this.loopLength)
         offset -= this.loopLength * shift
         cycle -= shift
+        // A custom inter-slide interval can be much longer than its card.
+        // Keep the usual wrapping rule until the old card has fully left and
+        // the next occurrence actually enters the physical viewport.
+        if (!this.uniform && slide.size > 0 && offset + slide.size <= 0
+            && offset + this.loopLength < viewportSize) {
+          offset += this.loopLength
+          cycle++
+        }
       }
       return { index, copy, isCopy: copy !== 0, offset, size: slide.size,
         progress: index + cycle * this.count - logicalPosition }
