@@ -219,3 +219,32 @@ test('all viewport cover presets settle vertical fractional galleries and remove
     expect(Math.abs(selected.size - (420 - 12 * 1.25) / 2.25), transition).toBeLessThan(0.15)
   }
 })
+
+test('fractional vertical cross-axis resize settles an active cover once', async ({ page }) => {
+  await mount(page, { orientation: 'vertical', viewportHeight: 280, loop: true })
+  await page.evaluate(async () => {
+    const { carousel } = window.verticalFixture
+    const host = document.querySelector('#gallery')
+    host.style.width = '360.25px'
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame)
+    const stats = { created: 0, destroyed: 0, ended: 0 }
+    window.verticalFixture.stats = stats
+    carousel.update({ transitionDuration: 10000, transition: {
+      name: 'fractional-cross-axis', create({ container }) {
+        stats.created++
+        const panel = document.createElement('div')
+        panel.style.cssText = 'position:absolute;inset:0;background:#345'
+        container.append(panel)
+        return { render() {}, destroy() { stats.destroyed++ } }
+      },
+    } })
+    carousel.on('transition:end', () => stats.ended++)
+    carousel.goTo(4)
+    host.style.width = '360.375px'
+  })
+  await expect.poll(() => page.locator('.carousel__transition').count()).toBe(0)
+  const state = await page.evaluate(() => ({ ...verticalFixture.stats, index: verticalFixture.carousel.getIndex() }))
+  expect(state).toEqual({ created: 1, destroyed: 1, ended: 1, index: 4 })
+  expect((await geometry(page)).crossSize).toBe(360.375)
+  expect((await geometry(page)).size).toBe(280)
+})

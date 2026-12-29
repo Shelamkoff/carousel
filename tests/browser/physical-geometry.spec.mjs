@@ -287,3 +287,182 @@ test('a later loop occurrence enters the viewport across long custom spacing wit
   expect(result.selected).toBe(0)
   expect(result.retained).toBe(true)
 })
+
+for (const deviceScaleFactor of [1, 4]) {
+  test(`fractional viewport boxes drive physical geometry and fill the selected card at DPR ${deviceScaleFactor}`, async ({ browser, baseURL }) => {
+    test.setTimeout(30000)
+    const page = await browser.newPage({ baseURL, deviceScaleFactor, viewport: { width: 800, height: 600 } })
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    try {
+      await page.route('**/__fractional_viewport__', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+        <link rel="stylesheet" href="/styles/carousel.css">
+        <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
+        <style>body{margin:0}</style>` }))
+      await page.goto('/__fractional_viewport__')
+      const run = await page.evaluate(async () => {
+        const { Carousel } = await import('/src/index.js')
+        const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame) }
+        const frames = []
+        for (const orientation of ['horizontal', 'vertical']) {
+          const vertical = orientation === 'vertical'
+          const initial = vertical ? 280.25 : 360.25
+          const dimension = vertical ? 'height' : 'width'
+          const leading = vertical ? 'top' : 'left'
+          const trailing = vertical ? 'bottom' : 'right'
+          for (const variant of ['finite-single', 'finite', 'loop', 'custom']) for (const scale of [1, .75]) {
+            const count = variant === 'finite-single' ? 1 : 3
+            const host = document.createElement('section')
+            host.style.cssText = `width:360.25px;--carousel-vertical-height:280.25px;transform:scale(${scale});transform-origin:top left`
+            document.body.append(host)
+            const cards = Array.from({ length: count }, (_, index) => {
+              const card = document.createElement('article')
+              card.style.cssText = `height:${vertical ? '100%' : '100px'};background:${index ? 'red' : 'green'}`
+              return { id: index, content: () => card }
+            })
+            const options = { orientation, slidesPerView: 1, gap: 0, loop: variant === 'loop', transitionDuration: 0 }
+            if (variant === 'custom') options.geometry = { name: 'one-viewport', measure({ viewportSize, slides }) {
+              return { slides: slides.map((_, index) => ({ offset: index * viewportSize, size: viewportSize })) }
+            } }
+            const carousel = new Carousel(host, cards, options)
+            const viewport = host.querySelector('.carousel__viewport')
+            const originals = carousel.getSlideElements()
+            let resize = 0
+            carousel.on('resize', () => resize++)
+            const snapshot = (phase, expected) => {
+              const box = viewport.getBoundingClientRect()
+              const selected = carousel.getSlideElement()
+              const card = selected.getBoundingClientRect()
+              // A single card has no neighboring hit-test target and can
+              // independently expose the formerly uncovered fractional edge.
+              const hit = document.elementFromPoint(vertical ? box.left + 5 : box.right - .0625 * scale,
+                vertical ? box.bottom - .0625 * scale : box.top + 5)
+              const geometry = carousel.getNavigationGeometry()
+              frames.push({ orientation, variant, scale, phase, expected, viewport: box[dimension] / scale,
+                model: geometry.viewportSize, size: card[dimension] / scale, end: (card[trailing] - box[leading]) / scale,
+                selectedHit: selected.contains(hit), index: carousel.getIndex(), resize,
+                retained: originals.every((element, index) => carousel.getSlideElement(index) === element) })
+            }
+            const setSize = size => {
+              if (vertical) host.style.setProperty('--carousel-vertical-height', size + 'px')
+              else host.style.width = size + 'px'
+            }
+            try {
+              await settle(); snapshot('initial', initial)
+              setSize(initial + .125); await settle(); snapshot('grow', initial + .125)
+              setSize(initial - .125); await settle(); snapshot('shrink', initial - .125)
+              setSize(Math.ceil(initial)); await settle(); snapshot('integer', Math.ceil(initial))
+              carousel.goTo(count - 1); await settle(); snapshot('end', Math.ceil(initial))
+            } finally { carousel.destroy(); host.remove() }
+          }
+        }
+        // Keep the prior border-box semantics for decorated viewports, without
+        // measuring transformed rectangles or changing the viewport's own CSS.
+        const decorated = []
+        for (const orientation of ['horizontal', 'vertical']) for (const boxSizing of ['content-box', 'border-box']) {
+          const host = document.createElement('div')
+          host.style.cssText = 'width:360px;transform:scale(.75);transform-origin:top left'
+          document.body.append(host)
+          const carousel = new Carousel(host, [{ content: 'A' }, { content: 'B' }], { orientation, viewportHeight: 280, transitionDuration: 0 })
+          const viewport = host.querySelector('.carousel__viewport')
+          Object.assign(viewport.style, { boxSizing, width: '360.25px', height: '280.25px',
+            padding: '.125px .25px .25px .125px', border: '1px solid transparent' })
+          try {
+            await settle()
+            const box = viewport.getBoundingClientRect()
+            decorated.push({ orientation, boxSizing, actual: box[orientation === 'vertical' ? 'height' : 'width'] / .75,
+              model: carousel.getNavigationGeometry().viewportSize })
+          } finally { carousel.destroy(); host.remove() }
+        }
+        return { frames, decorated }
+      })
+      expect(run.frames).toHaveLength(80)
+      for (const frame of run.frames) {
+        const message = JSON.stringify(frame)
+        expect(frame.viewport, message).toBeCloseTo(frame.expected, 3)
+        expect(frame.model, message).toBeCloseTo(frame.expected, 3)
+        expect(frame.size, message).toBeCloseTo(frame.expected, 3)
+        expect(frame.end, message).toBeCloseTo(frame.expected, 3)
+        expect(frame.retained, message).toBe(true)
+        expect(frame.resize, message).toBe({ initial: 0, grow: 1, shrink: 2, integer: 3, end: 3 }[frame.phase])
+        if (frame.variant === 'finite-single') expect(frame.selectedHit, message).toBe(true)
+        expect(frame.index, message).toBe(frame.phase === 'end' && frame.variant !== 'finite-single' ? 2 : 0)
+      }
+      expect(run.decorated).toHaveLength(4)
+      for (const decorated of run.decorated) expect(decorated.model, JSON.stringify(decorated)).toBeCloseTo(decorated.actual, 3)
+
+      // Compare pixels with independent native CSS geometry. The browser may
+      // rasterize the exact quarter-pixel outer edge to white even for a
+      // plain, correctly sized element; it is not a carousel geometry error.
+      // At an interior fractional card boundary, however, the former rounded
+      // viewport size painted the next (red) card instead of the selected one.
+      if (deviceScaleFactor === 4) {
+        for (const orientation of ['horizontal', 'vertical']) for (const sample of ['edge', 'interior']) {
+          const pixels = []
+          for (const kind of ['plain', 'carousel']) {
+            const point = await page.evaluate(async ({ orientation, sample, kind }) => {
+              const { Carousel } = await import('/src/index.js')
+              const vertical = orientation === 'vertical'
+              const interior = sample === 'interior'
+              const size = interior ? 360.375 : vertical ? 280.25 : 360.25
+              const perView = interior ? 1.1 : 1
+              const host = document.createElement('div')
+              host.style.cssText = `width:${vertical ? 360.375 : size}px;--carousel-vertical-height:${size}px;margin:12px`
+              document.body.append(host)
+              const cards = (interior ? ['rgb(0,128,0)', 'rgb(255,0,0)'] : ['rgb(0,128,0)']).map(color => {
+                const card = document.createElement('article')
+                card.style.cssText = `height:${vertical ? '100%' : '100px'};background:${color}`
+                return card
+              })
+              let carousel, viewport
+              if (kind === 'carousel') {
+                carousel = new Carousel(host, cards.map(content => ({ content: () => content })),
+                  { orientation, slidesPerView: perView, transitionDuration: 0 })
+                viewport = host.querySelector('.carousel__viewport')
+              } else {
+                viewport = document.createElement('div')
+                viewport.style.cssText = `position:relative;overflow:hidden;width:100%;height:${vertical ? size : 100}px`
+                host.append(viewport)
+                const track = document.createElement('div')
+                track.style.cssText = `display:flex;flex-direction:${vertical ? 'column' : 'row'};will-change:transform;transform:translate3d(0,0,0)`
+                viewport.append(track)
+                for (const card of cards) {
+                  const wrapper = document.createElement('div')
+                  wrapper.style.cssText = `box-sizing:border-box;overflow:hidden;flex-shrink:0;${vertical ? 'height' : 'width'}:${size / perView}px`
+                  wrapper.append(card)
+                  track.append(wrapper)
+                }
+              }
+              window.pixelFixture = { carousel, host }
+              await new Promise(requestAnimationFrame)
+              const box = viewport.getBoundingClientRect()
+              // 360.375 / 1.1 = 327.6136..., versus the old 360 / 1.1
+              // = 327.2727.... The DPR4 sample pixel center (327.375)
+              // lies strictly between those two layout boundaries.
+              const boundary = 327.25
+              return {
+                x: vertical ? Math.floor((box.left + 10) * 4) : interior ? Math.floor((box.left + boundary) * 4) : Math.floor(box.right * 4) - 1,
+                y: vertical ? interior ? Math.floor((box.top + boundary) * 4) : Math.floor(box.bottom * 4) - 1 : Math.floor((box.top + 10) * 4),
+              }
+            }, { orientation, sample, kind })
+            const screenshot = await page.screenshot()
+            pixels.push(await page.evaluate(async ({ data, point }) => {
+              const image = new Image()
+              image.src = 'data:image/png;base64,' + data
+              await image.decode()
+              const canvas = document.createElement('canvas')
+              canvas.width = canvas.height = 1
+              const context = canvas.getContext('2d')
+              context.drawImage(image, point.x, point.y, 1, 1, 0, 0, 1, 1)
+              return [...context.getImageData(0, 0, 1, 1).data]
+            }, { data: screenshot.toString('base64'), point }))
+            await page.evaluate(() => { pixelFixture.carousel?.destroy(); pixelFixture.host.remove() })
+          }
+          if (sample === 'interior') expect(pixels[0], orientation + ' independent native control').toEqual([0, 128, 0, 255])
+          expect(pixels[1], orientation + ' ' + sample).toEqual(pixels[0])
+        }
+      }
+      expect(errors).toEqual([])
+    } finally { await page.close() }
+  })
+}

@@ -195,8 +195,9 @@ export class TrackRenderer {
 
   #setupResizeObserver() {
     if (!this.#viewport) return
-    this.#lastViewportSize = this.#measureViewportSize()
-    this.#lastViewportCrossSize = this.#vertical ? this.#viewport.offsetWidth : 0
+    const { size, crossSize } = this.#measureViewportDimensions()
+    this.#lastViewportSize = size
+    this.#lastViewportCrossSize = crossSize
     const Observer = this.#view?.ResizeObserver ?? ResizeObserver
     const observer = new Observer(() => {
       // Delivery only invalidates layout. Measuring offsetWidth/offsetHeight
@@ -239,8 +240,7 @@ export class TrackRenderer {
         if (this.#observedLayoutFrame !== frame) return
         this.#observedLayoutFrame = null
         if (!this.#viewport) return
-        const size = this.#measureViewportSize()
-        const crossSize = this.#vertical ? this.#viewport.offsetWidth : 0
+        const { size, crossSize } = this.#measureViewportDimensions()
         if (size !== this.#lastViewportSize || crossSize !== this.#lastViewportCrossSize) {
           this.#lastViewportSize = size
           this.#lastViewportCrossSize = crossSize
@@ -350,8 +350,27 @@ export class TrackRenderer {
     }
   }
 
-  #measureViewportSize() {
-    return this.#vertical ? this.#viewport.offsetHeight : this.#viewport.offsetWidth
+  #measureViewportDimensions() {
+    const viewport = this.#viewport
+    const style = viewport.getClientRects?.().length ? this.#view?.getComputedStyle?.(viewport) : null
+    const pixels = value => typeof value === 'string' && value.endsWith('px') ? Number.parseFloat(value) : NaN
+    const measure = dimension => {
+      const fallback = () => dimension === 'height' ? viewport.offsetHeight : viewport.offsetWidth
+      if (!style) return fallback()
+      // Use the untransformed fractional layout border box, consistent with
+      // offsetWidth/offsetHeight, instead of rounding away part of a viewport.
+      let size = pixels(style[dimension])
+      if (style.boxSizing === 'content-box') {
+        size += dimension === 'height'
+          ? pixels(style.paddingTop) + pixels(style.paddingBottom) + pixels(style.borderTopWidth) + pixels(style.borderBottomWidth)
+          : pixels(style.paddingLeft) + pixels(style.paddingRight) + pixels(style.borderLeftWidth) + pixels(style.borderRightWidth)
+      } else if (style.boxSizing !== 'border-box') return fallback()
+      return Number.isFinite(size) && size > 0 ? size : fallback()
+    }
+    return {
+      size: measure(this.#vertical ? 'height' : 'width'),
+      crossSize: this.#vertical ? measure('width') : 0,
+    }
   }
 
   /** @param {number} slidesPerView @param {number} gap */
@@ -368,9 +387,9 @@ export class TrackRenderer {
   #recalcSlideSize() {
     if (!this.#viewport) return false
     const revision = this.#revision
-    const size = this.#measureViewportSize()
+    const { size, crossSize } = this.#measureViewportDimensions()
     this.#lastViewportSize = size
-    this.#lastViewportCrossSize = this.#vertical ? this.#viewport.offsetWidth : 0
+    this.#lastViewportCrossSize = crossSize
     const totalGap = this.#gap * (this.#slidesPerView - 1)
     this.#slideSize = Math.max(0, (size - totalGap) / this.#slidesPerView)
 

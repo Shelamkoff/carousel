@@ -332,3 +332,75 @@ test('absolute track measures the fractional untransformed border box and falls 
   observe(); frame()
   assert.equal(renderer.getTrack().style.height, '80px')
 })
+
+test('viewport measurements preserve fractional used border boxes on both axes', t => {
+  for (const orientation of ['horizontal', 'vertical']) {
+    const host = new Element(); host.width = 360
+    const vertical = orientation === 'vertical'
+    let hasLayout = true
+    let delivering = false
+    const style = { width: '360.25px', height: '280.25px', boxSizing: 'border-box' }
+    host.ownerDocument = {
+      createElement: () => {
+        const element = new Element()
+        element.height = 280
+        element.getClientRects = () => hasLayout ? [{}] : []
+        return element
+      },
+      defaultView: { getComputedStyle: element => {
+        assert.equal(delivering, false, 'layout read during ResizeObserver delivery')
+        return element.className === 'carousel__viewport' ? style : {}
+      } },
+    }
+    const renderer = new TrackRenderer()
+    t.after(() => renderer.destroy())
+    try {
+      const resize = []
+      const initial = vertical ? 280.25 : 360.25
+      renderer.build(host, slides, { slidesPerView: 1, gap: 0, orientation })
+      renderer.onResize(previous => resize.push(previous))
+      assert.equal(renderer.viewportSize, initial)
+      assert.equal(renderer.slideWidth, initial)
+      const main = vertical ? 'height' : 'width'
+      style[main] = (initial + .125) + 'px'
+      delivering = true
+      try { observe() } finally { delivering = false }
+      assert.equal(renderer.viewportSize, initial)
+      frame()
+      assert.equal(renderer.viewportSize, initial + .125)
+      assert.deepEqual(resize, [initial])
+      style[main] = (initial - .125) + 'px'
+      observe(); frame()
+      assert.equal(renderer.viewportSize, initial - .125)
+      assert.deepEqual(resize, [initial, initial + .125])
+
+      if (vertical) {
+        style.width = '360.375px'
+        observe(); frame()
+        assert.deepEqual(resize, [initial, initial + .125, initial - .125], 'fractional cross-axis change invalidates vertical layout')
+        assert.equal(renderer.viewportSize, initial - .125)
+      }
+
+      style.boxSizing = 'content-box'
+      Object.assign(style, {
+        width: '357.75px', height: '277.75px',
+        paddingTop: '.125px', paddingBottom: '.25px', borderTopWidth: '1px', borderBottomWidth: '1px',
+        paddingLeft: '.125px', paddingRight: '.25px', borderLeftWidth: '1px', borderRightWidth: '1px',
+      })
+      observe(); frame()
+      assert.equal(renderer.viewportSize, vertical ? 280.125 : 360.125)
+      hasLayout = false
+      style[main] = '999px'
+      observe(); frame()
+      assert.equal(renderer.viewportSize, vertical ? 280 : 360)
+      hasLayout = true
+      style[main] = 'auto'
+      observe(); frame()
+      assert.equal(renderer.viewportSize, vertical ? 280 : 360)
+      style[main] = '0px'
+      style.boxSizing = 'border-box'
+      observe(); frame()
+      assert.equal(renderer.viewportSize, vertical ? 280 : 360)
+    } finally { renderer.destroy() }
+  }
+})
