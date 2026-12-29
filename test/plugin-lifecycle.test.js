@@ -185,6 +185,63 @@ test('rollback consumes asynchronous cleanup rejection while preserving the inst
   assert.equal(carousel.getPlugin('failed-install'), undefined)
 })
 
+for (const hook of ['throw', 'async']) {
+  for (const logger of ['normal', 'throws', 'rejects', 'thenable']) {
+    test(`destroy keeps cleaning remaining plugins when reporting fails (${hook}, ${logger})`, async t => {
+      const events = new EventTarget()
+      const cleanup = []
+      const reported = []
+      let hits = 0, adopted = 0
+      const listener = () => hits++
+      const failure = new Error('ordinary plugin cleanup failure')
+      const loggerFailure = new Error('application logger failure')
+      const good = {
+        name: 'good',
+        install() { events.addEventListener('ping', listener) },
+        destroy() { cleanup.push('good'); events.removeEventListener('ping', listener) },
+      }
+      const bad = {
+        name: 'bad',
+        install() {},
+        destroy() {
+          cleanup.push('bad')
+          if (hook === 'throw') throw failure
+          return Promise.reject(failure)
+        },
+      }
+      const { carousel, host } = mount(t, [good, bad])
+      t.mock.method(console, 'error', function (message, error) {
+        reported.push({ message, error, receiver: this })
+        if (logger === 'throws') throw loggerFailure
+        if (logger === 'rejects') return Promise.reject(loggerFailure)
+        if (logger === 'thenable') return { then(resolve, reject) { adopted++; reject(loggerFailure) } }
+      })
+      events.dispatchEvent(new Event('ping'))
+      try {
+        assert.doesNotThrow(() => carousel.destroy())
+        carousel.destroy()
+        events.dispatchEvent(new Event('ping'))
+        await new Promise(resolve => setImmediate(resolve))
+        assert.deepEqual(cleanup, ['bad', 'good'])
+        assert.equal(hits, 1)
+        assert.equal(host.querySelector('.carousel'), null)
+        assert.equal(reported.length, 1)
+        assert.equal(reported[0].message, 'Carousel: plugin "bad" failed to destroy')
+        assert.equal(reported[0].receiver, console)
+        if (hook === 'throw') assert.equal(reported[0].error, failure)
+        else assert.match(reported[0].error.message, /destroy\(\) must be synchronous/)
+        assert.equal(adopted, logger === 'thenable' ? 1 : 0)
+
+        const replacement = mount(t).carousel
+        assert.equal(replacement.use(good), replacement, 'the remaining plugin is reusable')
+        assert.equal(replacement.unuse(good.name), true)
+      } finally {
+        events.removeEventListener('ping', listener)
+      }
+    })
+  }
+}
+
 test('point reset scopes are immutable and full rebuilds retain the unscoped contract', t => {
   const { carousel } = mount(t)
   const scopes = []

@@ -266,3 +266,100 @@ test('render navigation uses the rebuilt layout and yields to newer direct reque
     expect(result.eventsAfterRebuild).toEqual(['resize'])
   }
 })
+
+for (const bundle of ['src', 'dist/src']) test(`destroy finishes native plugin and DOM cleanup despite a failing error reporter (${bundle})`, async ({ page }) => {
+  const pageErrors = []
+  page.on('pageerror', error => pageErrors.push(error.message))
+  const results = await page.evaluate(async entry => {
+    const { Carousel } = await import(entry)
+    const original = console.error
+    const unhandled = []
+    const observe = event => {
+      unhandled.push(event.reason)
+      event.preventDefault()
+    }
+    window.addEventListener('unhandledrejection', observe)
+    const results = []
+    try {
+      for (const hook of ['throw', 'async']) {
+        for (const logger of ['normal', 'throws', 'rejects', 'thenable']) {
+          const host = document.createElement('div')
+          host.style.width = '360px'
+          document.body.append(host)
+          const cleanup = [], reports = []
+          let hits = 0, adopted = 0
+          const listener = () => hits++
+          const failure = new Error('ordinary plugin cleanup failure')
+          const loggerFailure = new Error('application logger failure')
+          const good = {
+            name: 'good',
+            install() { document.addEventListener('audit-ping', listener) },
+            destroy() { cleanup.push('good'); document.removeEventListener('audit-ping', listener) },
+          }
+          const bad = {
+            name: 'bad',
+            install() {},
+            destroy() {
+              cleanup.push('bad')
+              if (hook === 'throw') throw failure
+              return Promise.reject(failure)
+            },
+          }
+          const carousel = new Carousel(host, [{ content: 'First' }, { content: 'Second' }], {
+            transitionDuration: 0, plugins: [good, bad],
+          })
+          document.dispatchEvent(new Event('audit-ping'))
+          console.error = function (message, error) {
+            reports.push({ message, error, receiver: this })
+            if (logger === 'throws') throw loggerFailure
+            if (logger === 'rejects') return Promise.reject(loggerFailure)
+            if (logger === 'thenable') return { then(resolve, reject) { adopted++; reject(loggerFailure) } }
+          }
+          const before = unhandled.length
+          let threw = false
+          try {
+            try { carousel.destroy() } catch { threw = true }
+            carousel.destroy()
+            document.dispatchEvent(new Event('audit-ping'))
+            await new Promise(resolve => setTimeout(resolve, 30))
+            const observedCleanup = [...cleanup]
+            const clean = !host.querySelector('.carousel')
+            let reusable = false
+            const replacementHost = document.createElement('div')
+            replacementHost.style.width = '200px'
+            document.body.append(replacementHost)
+            const replacement = new Carousel(replacementHost, [{ content: 'Replacement' }], { transitionDuration: 0 })
+            try {
+              replacement.use(good)
+              reusable = replacement.unuse(good.name)
+            } catch { /* a stranded mount cannot be reused */ }
+            finally { replacement.destroy(); replacementHost.remove() }
+
+            results.push({
+              hook, logger, threw, cleanup: observedCleanup, hits, adopted, clean, reusable,
+              unhandled: unhandled.length - before,
+              reported: reports.length === 1 && reports[0].receiver === console &&
+                reports[0].message === 'Carousel: plugin "bad" failed to destroy' &&
+                (hook === 'throw' ? reports[0].error === failure : reports[0].error instanceof TypeError),
+            })
+          } finally {
+            // Release the probe's own listener even on the failing baseline.
+            document.removeEventListener('audit-ping', listener)
+            host.remove()
+          }
+        }
+      }
+    } finally {
+      console.error = original
+      window.removeEventListener('unhandledrejection', observe)
+    }
+    return results
+  }, `/${bundle}/index.js`)
+  expect(pageErrors).toEqual([])
+  expect(results).toEqual(['throw', 'async'].flatMap(hook =>
+    ['normal', 'throws', 'rejects', 'thenable'].map(logger => ({
+      hook, logger, threw: false, cleanup: ['bad', 'good'], hits: 1,
+      adopted: logger === 'thenable' ? 1 : 0, clean: true, reusable: true,
+      unhandled: 0, reported: true,
+    }))))
+})

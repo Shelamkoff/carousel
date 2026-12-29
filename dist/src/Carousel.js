@@ -1456,7 +1456,14 @@ export class Carousel {
     this.#events.emit('destroy')
     for (const name of [...this.#plugins.keys()].reverse()) {
       try { this.unuse(name) }
-      catch (error) { console.error(`Carousel: plugin "${name}" failed to destroy`, error) }
+      catch (error) {
+        // Reporting is best-effort; a host logger must not interrupt teardown
+        // or introduce an unhandled rejection of its own.
+        try {
+          const result = console.error(`Carousel: plugin "${name}" failed to destroy`, error)
+          if (result !== undefined) void Promise.resolve(result).catch(() => {})
+        } catch { /* continue releasing the carousel */ }
+      }
     }
     this.#installingPluginNames.clear()
     this.#queuedNavigation = null
