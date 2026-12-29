@@ -324,25 +324,31 @@ test('viewport breakpoint changes retain the fractional continuous scroll coordi
   await mount(page, { options: { slidesPerView: 1, gap: 0,
     breakpoints: { 1000: { slidesPerView: 2 } } }, scroll: { speed: 100 } })
   await page.clock.runFor(400)
-  const before = await page.evaluate(() => {
+  await page.evaluate(() => {
     const { carousel } = window.fixture
+    const snapshot = () => ({
+      position: carousel.getRenderState().position,
+      step: carousel.getNavigationGeometry().step,
+    })
+    let before
+    carousel.on('render:reset', () => { before = snapshot() })
     carousel.on('resize', ({ slidesPerView }) => {
       if (slidesPerView === 2 && window.breakpointFrame === undefined) {
-        window.breakpointFrame = {
-          position: carousel.getRenderState().position,
-          step: carousel.getNavigationGeometry().step,
-        }
+        window.breakpointFrame = { before, after: snapshot() }
       }
     })
-    return { position: carousel.getRenderState().position, step: carousel.getNavigationGeometry().step }
   })
-  expect(before.position).toBeGreaterThan(30)
   await page.setViewportSize({ width: 1200, height: 800 })
-  await page.clock.runFor(50)
-  const after = await page.evaluate(() => window.breakpointFrame)
-  expect(after).toBeDefined()
-  const expected = before.position / before.step * after.step
-  expect(after.position).toBeGreaterThan(expected - 1)
-  expect(after.position).toBeLessThan(expected + 5)
+  // Native media-query delivery is independent of Playwright's emulated clock.
+  // Wait for the observed resize rather than assuming it arrived by a frame.
+  await expect.poll(async () => {
+    await page.clock.runFor(20)
+    return page.evaluate(() => window.breakpointFrame !== undefined)
+  }).toBe(true)
+  const { before, after } = await page.evaluate(() => window.breakpointFrame)
+  expect(before.position).toBeGreaterThan(30)
+  expect(after.step).toBeCloseTo(before.step / 2, 8)
+  expect(after.position / after.step).toBeCloseTo(before.position / before.step, 8)
+  await page.clock.runFor(100)
   expect(await read(page)).toMatchObject({ running: true, phase: 'scroll' })
 })
