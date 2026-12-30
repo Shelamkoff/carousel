@@ -3216,3 +3216,27 @@ test('retiring arrows cannot remove replacement hover policy during synchronous 
     }
   }
 })
+
+test('fade owns inherited pointer targeting only during transparent endpoint frames', () => {
+  const { carousel } = mount(300, 2, { transition: 'fade', transitionDuration: 100 })
+  const slides = carousel.getSlideElements()
+  const pointer = () => slides.map(slide => slide.style.getPropertyValue('pointer-events'))
+  slides[1].style.setProperty('pointer-events', 'auto')
+  const finals = []
+  carousel.on('render', state => {
+    if (state.phase === 'animation' && state.transitionProgress === 1) finals.push(pointer())
+  })
+  try {
+    carousel.next()
+    assert.deepEqual(pointer(), ['', 'none'])
+    frame(20)
+    assert.deepEqual(pointer(), ['', 'auto'])
+    frame(100)
+    assert.deepEqual(finals, [['none', 'auto']])
+    assert.deepEqual(pointer(), ['', 'auto'])
+    carousel.prev()
+    assert.deepEqual(pointer(), ['none', 'auto'])
+    carousel.update({ gap: 8 })
+    assert.deepEqual(pointer(), ['', 'auto'])
+  } finally { carousel.destroy() }
+})

@@ -1,3 +1,5 @@
+import { StyleLedger } from '../effects/StyleLedger.js'
+
 const properties = ['position', 'top', 'left', 'width', 'height', 'opacity', 'visibility', 'transform', 'transition']
 
 function saveStyles(style, names) {
@@ -40,6 +42,7 @@ export class FadeTransition {
   #direction
   #progress = 0
   #destroyed = false
+  #pointerStyles = new StyleLedger()
 
   constructor(slides, track, size, viewportSize, orientation, from, to, direction, geometry, copies = []) {
     this.#slides = slides
@@ -67,6 +70,9 @@ export class FadeTransition {
       })
     }
     for (const { element } of this.#copies) element.style.visibility = 'hidden'
+    // Opacity zero does not remove a layer from native hit testing. Suppress
+    // inherited pointer targeting only at the fully transparent endpoints.
+    this.#pointerStyles.set(slides[to], 'pointer-events', 'none')
   }
 
   render(progress) {
@@ -74,6 +80,8 @@ export class FadeTransition {
     this.#progress = 1 - Math.pow(1 - progress, 3)
     this.#slides[this.#from].style.opacity = String(1 - this.#progress)
     this.#slides[this.#to].style.opacity = String(this.#progress)
+    if (this.#progress > 0) this.#pointerStyles.release(this.#slides[this.#to], 'pointer-events')
+    if (this.#progress === 1) this.#pointerStyles.set(this.#slides[this.#from], 'pointer-events', 'none')
   }
 
   getSlots() {
@@ -91,5 +99,6 @@ export class FadeTransition {
     this.#slides.forEach((slide, index) => restoreStyles(slide.style, this.#saved[index]))
     for (const { element, styles } of this.#copies) restoreStyles(element.style, styles)
     if (this.#track) restoreStyles(this.#track.style, this.#trackStyle)
+    this.#pointerStyles.clear()
   }
 }

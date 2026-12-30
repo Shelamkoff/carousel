@@ -17,7 +17,10 @@ class Element {
     this.nodeType = 1
     this.localName = tag.toLowerCase()
     this.namespaceURI = 'http://www.w3.org/1999/xhtml'
-    this.style = { touchAction: '', setProperty(name, value) { this[name] = value } }
+    this.style = { touchAction: '', setProperty(name, value) { this[name] = value },
+      getPropertyValue(name) { return this[name] ?? '' }, getPropertyPriority() { return '' },
+      removeProperty(name) { delete this[name] },
+    }
     this.dataset = {}
     this.attributeValues = new Map()
     this.nodes = []
