@@ -36,6 +36,8 @@ export class TrackRenderer {
   updateLayout(slidesPerView: number, gap: number): void
   refreshLayout(): void
   refreshCopies(): boolean
+  /** Whether a measured expanding layout requires a different decorative copy capacity. */
+  expandCopyCapacityChanged(): boolean
   get viewportSize(): number
   get slideSize(): number
   get viewportWidth(): number

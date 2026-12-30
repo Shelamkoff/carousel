@@ -209,6 +209,8 @@ const carousel = new Carousel('#stories', storySlides, {
 
 The layout keeps `slidesPerView: 1` so finite navigation, swipes, dots and the counter still refer to individual cards. Use `expandVisible` to set the visual preview count. `expandRatio` and `expandVisible` must be at least 1; `expandPeek` must be non-negative. `fade` cannot be combined with the expanding layout; positional `slide` and decorative cover presets are supported. Both orientations, responsive breakpoints, updates, short loops and reduced motion are supported. Set height with `--carousel-expand-height` in horizontal mode, and use `viewportHeight` for vertical mode. CSS theme tokens include `--carousel-expand-radius`, `--carousel-expand-inset`, `--carousel-expand-badge-bg`, `--carousel-expand-card-bg`, and `--carousel-expand-scrim`.
 
+Short expanding loops reserve enough inert decorative copies for both partially visible edges throughout a swipe and update that capacity when measured layout changes, without remounting original card content. The closest visible occurrence retains the live card. For extraordinarily dense geometry that would require more than 256 additional copies beyond the ordinary short-loop budget, the existing budget is retained; seamless coverage is not guaranteed in that extreme case.
+
 [Try expanding cards in the live demo](https://shelamkoff.github.io/carousel/#expand-example).
 
 ### Playback controls, elapsed time and counter

@@ -312,8 +312,9 @@ export class Carousel {
     if (this.#destroyed || this.#navigationEpoch !== epoch) return
     this.#pendingResize = false
     this.#pendingResizeStep = null
+    const reconcileCopies = !!this.#resolvedOptions.geometry || this.#trackRenderer.expandCopyCapacityChanged()
     const apply = () => {
-      if (this.#resolvedOptions.geometry) {
+      if (reconcileCopies) {
         // Physical measurements may change both snap points and copy coverage.
         // Reconcile retained content after retiring any frame-owned styles.
         this.#resetRender()
@@ -329,7 +330,7 @@ export class Carousel {
       this.#rebuilding = false
       this.#events.emit('resize', { slidesPerView: this.#resolvedOptions.slidesPerView ?? 1 })
     }
-    if (this.#resolvedOptions.geometry) this.#dispatchEvents(apply, true)
+    if (reconcileCopies) this.#dispatchEvents(apply, true)
     else apply()
   }
 

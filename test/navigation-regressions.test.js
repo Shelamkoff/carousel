@@ -3394,3 +3394,94 @@ test('idle motion preference changes publish a fresh frame without navigation', 
     assert.equal(frames.length, 2)
   } finally { carousel.destroy(); window.matchMedia = original }
 })
+
+
+test('expanded loop keeps every visible occurrence covered during a partial swipe', () => {
+  const probe = { name: 'probe', install(ctx) { this.ctx = ctx } }
+  const { carousel, host } = mount(1400, 4, {
+    layout: 'expand', expandVisible: 3, expandRatio: 1, expandPeek: 175,
+    loop: true, gap: 0, transitionDuration: 0, plugins: [probe],
+  })
+  try {
+    const originals = carousel.getSlideElements()
+    const cover = phase => {
+      probe.ctx.setPositionDrag(probe.ctx.getStep() * phase)
+      const frame = carousel.getRenderState()
+      const intervals = frame.slides.map(s => [Math.max(0, s.offset), Math.min(frame.viewportSize, s.offset + s.size)])
+        .filter(([start, end]) => end > start).sort((a, b) => a[0] - b[0])
+      let end = 0
+      for (const [left, right] of intervals) {
+        assert.ok(Math.abs(left - end) < 1e-6, `uncovered viewport at ${phase}: ${end} to ${left}`)
+        end = right
+      }
+      assert.ok(Math.abs(end - frame.viewportSize) < 1e-6, `uncovered viewport at ${phase}: ${end} to ${frame.viewportSize}`)
+      assert.deepEqual(carousel.getSlideElements(), originals)
+      assert.ok(frame.slides.filter(s => s.isCopy).every(s => s.element.getAttribute('aria-hidden') === 'true'))
+    }
+    cover(0); cover(.5); cover(.9)
+    host.width = 700
+    ResizeObserver.flush(); frame(16)
+    for (const phase of [0, .1, .5, .9, .99, 1, 3.9]) cover(phase)
+    carousel.update({ layout: 'standard' })
+    assert.deepEqual(carousel.getSlideElements(), originals)
+    assert.equal(carousel.getRenderState().slides.length, 4)
+  } finally { carousel.destroy() }
+})
+
+test('expanded loop prefers a visible original over an entirely offscreen nearest occurrence', () => {
+  const { carousel } = mount(240, 4, {
+    layout: 'expand', expandVisible: 1, expandRatio: 4, expandPeek: 60,
+    loop: true, gap: 0, transitionDuration: 0,
+  })
+  try {
+    const frame = carousel.getRenderState()
+    const original = frame.slides.find(s => s.index === 2 && !s.isCopy)
+    assert.ok(original.visible > 0)
+    assert.ok(Math.abs(frame.slides.reduce((sum, s) => sum + s.visible * s.size, 0) - 240) < 1e-6)
+  } finally { carousel.destroy() }
+})
+
+
+test('expanded loop refreshes its copy capacity only when the measured viewport requires it', () => {
+  const probe = { name: 'probe', install(ctx) { this.ctx = ctx } }
+  const { carousel, host } = mount(1400, 4, {
+    layout: 'expand', expandVisible: 2.4, expandRatio: 2.5, expandPeek: 60,
+    loop: true, gap: 0, transitionDuration: 0, plugins: [probe],
+  })
+  try {
+    const originals = carousel.getSlideElements()
+    const navigation = []
+    carousel.on('slide:change', index => navigation.push(index))
+    assert.equal(carousel.getRenderState().slides.length, 4)
+    host.width = 240
+    ResizeObserver.flush(); frame(16)
+    const firstCopies = carousel.getRenderState().slides.filter(s => s.isCopy).map(s => s.element)
+    assert.equal(firstCopies.length, 4)
+    for (const phase of [0, .1, .5, .9, .99, 1, 3.9]) {
+      probe.ctx.setPositionDrag(probe.ctx.getStep() * phase)
+      const frame = carousel.getRenderState()
+      assert.ok(Math.abs(frame.slides.reduce((sum, s) => sum + s.visible * s.size, 0) - 240) < 1e-6)
+      assert.deepEqual(frame.slides.filter(s => s.isCopy).map(s => s.element), firstCopies)
+    }
+    probe.ctx.setPosition(0)
+    host.width = 250
+    ResizeObserver.flush(); frame(16)
+    assert.deepEqual(carousel.getRenderState().slides.filter(s => s.isCopy).map(s => s.element), firstCopies)
+    host.width = 1400
+    ResizeObserver.flush(); frame(16)
+    assert.equal(carousel.getRenderState().slides.length, 4)
+    assert.deepEqual(carousel.getSlideElements(), originals)
+    assert.deepEqual(navigation, [])
+  } finally { carousel.destroy() }
+})
+
+test('expanded loop does not add an unbounded allocation for extraordinarily dense geometry', () => {
+  const { carousel } = mount(700, 4, {
+    layout: 'expand', expandVisible: 2.5, expandRatio: 1e9, expandPeek: 175,
+    loop: true, gap: 0, transitionDuration: 0,
+  })
+  try {
+    assert.equal(carousel.getRenderState().slides.length, 4)
+    assert.equal(carousel.getSlideElements().length, 4)
+  } finally { carousel.destroy() }
+})

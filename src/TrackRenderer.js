@@ -4,6 +4,7 @@ import { SlideContent } from './SlideContent.js'
 import { resolveLayoutSlots } from './layouts.js'
 import { writeSlideProgress } from './renderState.js'
 import { createNavigationGeometry } from './NavigationGeometry.js'
+import { getExpandCopyCycles } from './expand.js'
 
 /**
  * DOM construction and positioning.
@@ -143,13 +144,7 @@ export class TrackRenderer {
     const count = this.#slideElements.length
     // Fractional views still need one extra wrap slot while dragging.
     if (count === 0) return
-    let cycles = count <= Math.ceil(perView) ? Math.ceil(perView / count) : 0
-    if (this.#geometry && !this.#geometry.uniform && this.#geometry.loopLength > 0) {
-      const largest = this.#geometry.slides.reduce((size, slide) => Math.max(size, slide.size), 0)
-      if (this.#geometry.loopLength <= this.viewportSize + largest) {
-        cycles = Math.max(cycles, Math.ceil(this.viewportSize / this.#geometry.loopLength))
-      }
-    }
+    const cycles = this.#copyCycles(perView, count)
     for (let cycle = 1; cycle <= cycles; cycle++) {
       for (let i = 0; i < count; i++) {
         const snapshot = createDecorativeSnapshot(this.#slideElements[i], () => this.#revision === revision)
@@ -162,6 +157,29 @@ export class TrackRenderer {
         snapshot.restoreScroll()
       }
     }
+  }
+
+  #copyCycles(perView, count) {
+    if (!this.#isLoop || count <= 0 || perView <= 0) return 0
+    let cycles = count <= Math.ceil(perView) ? Math.ceil(perView / count) : 0
+    if (this.#geometry && !this.#geometry.uniform && this.#geometry.loopLength > 0) {
+      const largest = this.#geometry.slides.reduce((size, slide) => Math.max(size, slide.size), 0)
+      if (this.#geometry.loopLength <= this.viewportSize + largest) {
+        cycles = Math.max(cycles, Math.ceil(this.viewportSize / this.#geometry.loopLength))
+      }
+    }
+    if (this.#layoutOptions.layout === 'expand') {
+      cycles = getExpandCopyCycles(this.viewportSize, perView, this.#layoutOptions.expandRatio,
+        this.#layoutOptions.expandPeek, this.#gap, count, cycles)
+    }
+    return cycles
+  }
+
+  /** A measured expanding layout can require more visual occurrences after resize. */
+  expandCopyCapacityChanged() {
+    if (!this.#isLoop || this.#layoutOptions.layout !== 'expand') return false
+    const count = this.#slideElements.length
+    return this.#copies.length !== this.#copyCycles(this.#layoutOptions.visibleSlides ?? this.#slidesPerView, count) * count
   }
 
   /** @param {number} index */
