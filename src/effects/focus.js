@@ -18,7 +18,8 @@ export function createFocusEffect(options = {}) {
   const offset = options.offset ?? 0
   if (![scale, opacity].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
     || !Number.isFinite(offset)) throw new RangeError('Carousel: invalid focus effect proportions')
-  if (options.selector !== undefined && (typeof options.selector !== 'string' || !options.selector.trim())) {
+  const selector = options.selector
+  if (selector !== undefined && (typeof selector !== 'string' || !selector.trim())) {
     throw new TypeError('Carousel: focus effect selector must be a non-empty string')
   }
   return createSlideEffect({
@@ -29,7 +30,7 @@ export function createFocusEffect(options = {}) {
         render(frame) {
           const next = new Set()
           for (const slide of frame.slides) {
-            const targets = options.selector ? slide.element.querySelectorAll(options.selector) : slide.element.children
+            const targets = selector === undefined ? slide.element.children : slide.element.querySelectorAll(selector)
             const distance = frame.reducedMotion ? 0 : (1 - slide.focus) * offset
             for (const target of targets) {
               if (!belongsToSlide(target, slide.element)) continue

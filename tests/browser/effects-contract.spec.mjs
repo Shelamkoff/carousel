@@ -706,3 +706,65 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
     }
   })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test(`focus effect owns its captured selector independently of other effects (${entry})`, async ({ page }) => {
+    const results = await page.evaluate(async entry => {
+      const { Carousel, createFocusEffect } = await import(entry)
+      const results = []
+      for (const mode of ['separate', 'shared', 'accessor']) {
+        const host = document.body.appendChild(document.createElement('main'))
+        host.style.width = '360px'
+        const options = { name: 'first', selector: '.card', scale: .8, opacity: .5, offset: 16 }
+        const secondOptions = { name: 'second', selector: '.caption', scale: .6, opacity: .3, offset: 24 }
+        let reads = 0
+        const first = createFocusEffect(mode === 'accessor' ? {
+          ...options, get selector() { return ++reads === 1 ? '.card' : '.caption' },
+        } : options)
+        const second = createFocusEffect(mode === 'shared' ? Object.assign(options, secondOptions) : secondOptions)
+        const carousel = new Carousel(host, [0, 1, 2].map(index => ({
+          content: `<article class="card" style="opacity:.25">Card ${index}</article><small class="caption" style="opacity:.33">Caption ${index}</small>`,
+        })), { transitionDuration: 0 })
+        const errors = []
+        carousel.on('effect:error', ({ name }) => errors.push(name))
+        const read = element => [element.style.scale, element.style.opacity, element.style.translate]
+        const currentInactive = () => {
+          const slide = carousel.getSlideElement(carousel.getIndex() === 0 ? 1 : 0)
+          return [read(slide.querySelector('.card')), read(slide.querySelector('.caption'))]
+        }
+        try {
+          carousel.use(first)
+          carousel.use(second)
+          const initial = currentInactive()
+          carousel.next()
+          const afterNavigation = currentInactive()
+          const removedSecond = carousel.unuse(second.name)
+          const surviving = currentInactive()
+          const slide = carousel.getSlideElement(0)
+          const oldCard = slide.querySelector('.card')
+          oldCard.className = 'former-card'
+          const newCard = slide.appendChild(document.createElement('article'))
+          newCard.className = 'card'
+          newCard.style.opacity = '.41'
+          carousel.next()
+          const afterDomChange = [read(oldCard), read(newCard), read(slide.querySelector('.caption'))]
+          const removedFirst = carousel.unuse(first.name)
+          const restored = [read(oldCard), read(newCard), read(slide.querySelector('.caption'))]
+          results.push({ mode, reads, initial, afterNavigation, removedSecond, surviving, afterDomChange, removedFirst, restored, errors })
+        } finally { carousel.destroy(); host.remove() }
+      }
+      return results
+    }, entry)
+    expect(results).toEqual(['separate', 'shared', 'accessor'].map(mode => ({
+      mode, reads: mode === 'accessor' ? 1 : 0,
+      initial: [['0.8', '0.5', '0px 16px'], ['0.6', '0.3', '0px 24px']],
+      afterNavigation: [['0.8', '0.5', '0px 16px'], ['0.6', '0.3', '0px 24px']],
+      removedSecond: true,
+      surviving: [['0.8', '0.5', '0px 16px'], ['', '0.33', '']],
+      afterDomChange: [['', '0.25', ''], ['0.8', '0.5', '0px 16px'], ['', '0.33', '']],
+      removedFirst: true,
+      restored: [['', '0.25', ''], ['', '0.41', ''], ['', '0.33', '']],
+      errors: [],
+    })))
+  })
+}
