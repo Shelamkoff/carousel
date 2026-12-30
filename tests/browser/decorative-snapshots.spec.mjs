@@ -211,3 +211,83 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) for (const mode of 
     }
   })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) for (const mode of ['surface', 'loop']) {
+  test(`decorative ${mode} snapshots pin a decoded picture choice and its sizing (${entry})`, async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    for (const profile of ['fallback', 'density', 'width', 'ambiguous', 'malformed', 'unloaded']) {
+      const initialScheme = ['density', 'width'].includes(profile) ? 'dark' : 'light'
+      await page.emulateMedia({ colorScheme: initialScheme })
+      const before = await page.evaluate(async ({ entry, mode, profile }) => {
+        const { Carousel, createSurfaceCrossfade } = await import(entry)
+        const host = document.createElement('main')
+        host.style.width = '380px'
+        document.body.append(host)
+        const url = (color, width, height) => {
+          const canvas = document.createElement('canvas')
+          canvas.width = width; canvas.height = height
+          const ctx = canvas.getContext('2d')
+          ctx.fillStyle = color; ctx.fillRect(0, 0, width, height)
+          return canvas.toDataURL()
+        }
+        const red = url('red', 100, 50), blue = url('blue', 400, 200)
+        const article = document.createElement('article')
+        article.style.cssText = 'height:140px;overflow:hidden'
+        const picture = document.createElement('picture')
+        const source = document.createElement('source')
+        source.media = ['ambiguous', 'malformed'].includes(profile) ? 'all' : '(prefers-color-scheme: dark)'
+        source.srcset = profile === 'width' ? blue + ' 400w' : profile === 'density' ? blue + ' 2x'
+          : profile === 'ambiguous' ? red : profile === 'malformed' ? blue + ' 1q' : blue
+        if (profile === 'width') source.sizes = '160px'
+        source.setAttribute('width', '120')
+        source.setAttribute('height', '60')
+        const image = document.createElement('img')
+        image.setAttribute('width', '80')
+        image.setAttribute('height', '40')
+        if (profile !== 'unloaded') image.src = red
+        else source.media = 'not all'
+        picture.append(source, image); article.append(picture)
+        const carousel = new Carousel(host, [{ content: () => article }, ...(mode === 'surface' ? [{ content: '<div style="height:140px">B</div>' }] : [])], {
+          loop: mode === 'loop', transition: mode === 'surface' ? createSurfaceCrossfade() : 'slide', transitionDuration: 1000,
+        })
+        if (profile !== 'unloaded') await image.decode()
+        const originalSource = source.outerHTML
+        if (mode === 'surface') carousel.next()
+        else carousel.refresh(0)
+        const copy = host.querySelector(mode === 'surface' ? '.carousel__surface--from img' : '[data-carousel-copy] img')
+        const copySource = copy.parentElement.querySelector('source')
+        if (profile !== 'unloaded') await copy.decode()
+        const read = img => {
+          const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1
+          const ctx = canvas.getContext('2d')
+          const pixel = img.naturalWidth > 0 ? (ctx.drawImage(img, 0, 0, 1, 1), [...ctx.getImageData(0, 0, 1, 1).data]) : null
+          return { src: img.currentSrc, pixel, natural: [img.naturalWidth, img.naturalHeight],
+            box: [img.getBoundingClientRect().width, img.getBoundingClientRect().height] }
+        }
+        window.pictureSnapshot = { carousel, host, copy, copySource, image, source, originalSource, read, red, blue }
+        return { original: read(image), copy: read(copy), copiedCandidate: copySource.getAttribute('srcset'), originalCandidate: source.getAttribute('srcset') }
+      }, { entry, mode, profile })
+      try {
+        expect(before.copy, profile + ' initial visual state').toEqual(before.original)
+        if (['ambiguous', 'malformed', 'unloaded'].includes(profile)) {
+          expect(before.copiedCandidate, profile + ' fallback candidate').toBe(before.originalCandidate)
+          continue
+        }
+        await page.emulateMedia({ colorScheme: initialScheme === 'light' ? 'dark' : 'light' })
+        await page.waitForFunction(before => pictureSnapshot.image.currentSrc !== before, before.original.src)
+        const after = await page.evaluate(async () => {
+          const f = pictureSnapshot
+          await f.image.decode(); await f.copy.decode()
+          return { original: f.read(f.image), copy: f.read(f.copy), unchangedSource: f.source.outerHTML === f.originalSource,
+            sameSnapshot: f.copy.isConnected, phase: f.carousel.getRenderState().phase }
+        })
+        expect(after.original.src, profile + ' live responsive selection').not.toBe(before.original.src)
+        expect(after.copy, profile + ' captured resource and art direction').toEqual(before.original)
+        expect(after).toMatchObject({ unchangedSource: true, sameSnapshot: true, phase: mode === 'surface' ? 'animation' : 'idle' })
+      } finally {
+        await page.evaluate(() => { pictureSnapshot.carousel.destroy(); pictureSnapshot.host.remove() })
+      }
+    }
+  })
+}

@@ -1,4 +1,5 @@
 import { disableCopyControl } from './dom.js'
+import { capturePictureSelection } from './pictureSnapshot.js'
 
 let sequence = 0
 const html = 'http://www.w3.org/1999/xhtml'
@@ -19,10 +20,18 @@ export function createDecorativeSnapshot(source, current = () => true) {
   const ids = new Map()
   const nodes = []
   const scrolling = []
+  const pictures = new WeakMap()
 
   const create = original => {
     if (original.nodeType !== 1) return original.cloneNode(false)
     const name = original.localName
+    if (original.namespaceURI === html && name === 'picture') {
+      const selection = capturePictureSelection(original)
+      if (selection) pictures.set(original, selection)
+    }
+    const picture = pictures.get(original.parentElement)
+    const pictureSource = picture && name === 'source'
+    const pictureImage = picture && original === picture.image
     const custom = original.namespaceURI === html && name.includes('-')
     const placeholder = embedded.has(name) || custom
     const copy = placeholder ? document.createElement('span')
@@ -32,8 +41,23 @@ export function createDecorativeSnapshot(source, current = () => true) {
       if (/^on/i.test(attribute) || ['name', 'form', 'autofocus', 'is'].includes(attribute)) continue
       if (media.has(name) && ['src', 'autoplay', 'preload'].includes(attribute)) continue
       if (placeholder && ['src', 'srcdoc', 'data', 'type'].includes(attribute)) continue
+      if (pictureSource && (attribute === 'srcset' || attribute === 'sizes'
+          || original === picture.source && attribute === 'media')) continue
+      if (pictureImage && ['src', 'srcset', 'sizes'].includes(attribute)) continue
       if (namespaceURI) copy.setAttributeNS(namespaceURI, attribute, value)
       else copy.setAttribute(attribute, value)
+    }
+    if (pictureSource && original === picture.source) {
+      // Keep the selected source's width/height and type. Other sources retain
+      // their inert DOM elements but cannot select another responsive resource.
+      if (picture.sizes !== null) copy.sizes = picture.sizes
+      copy.srcset = picture.srcset
+    } else if (pictureImage) {
+      if (!picture.source && picture.hasDescriptor) {
+        if (picture.sizes !== null) copy.sizes = picture.sizes
+        copy.srcset = picture.srcset
+      }
+      copy.src = picture.url
     }
     if (placeholder) {
       // Tag selectors no longer match a plain span. Preserve the host's computed
@@ -86,7 +110,8 @@ export function createDecorativeSnapshot(source, current = () => true) {
     else if (copy.tagName === 'CANVAS' && original.width > 0 && original.height > 0) {
       // drawImage can copy even a tainted canvas without reading its pixels.
       try { copy.getContext('2d')?.drawImage(original, 0, 0) } catch { /* unavailable drawing buffer */ }
-    } else if (copy.tagName === 'IMG' && original.currentSrc) {
+    } else if (copy.tagName === 'IMG' && original.currentSrc
+        && pictures.get(original.parentElement)?.image !== original) {
       copy.src = original.currentSrc
       copy.removeAttribute('srcset')
       copy.removeAttribute('sizes')
