@@ -363,3 +363,101 @@ for (const bundle of ['src', 'dist/src']) test(`destroy finishes native plugin a
       unhandled: 0, reported: true,
     }))))
 })
+
+for (const bundle of ['src', 'dist/src']) test(`destroy finishes native cleanup despite a failing transition reporter (${bundle})`, async ({ page }) => {
+  const pageErrors = []
+  page.on('pageerror', error => pageErrors.push(error.message))
+  const results = await page.evaluate(async entry => {
+    const { Carousel } = await import(entry)
+    const original = console.error
+    const unhandled = []
+    const observe = event => {
+      unhandled.push(event.reason)
+      event.preventDefault()
+    }
+    window.addEventListener('unhandledrejection', observe)
+    const results = []
+    try {
+      for (const kind of ['cover', 'surfaces']) {
+        for (const logger of ['normal', 'throws', 'rejects', 'thenable']) {
+          const host = document.createElement('div')
+          host.style.width = '360px'
+          document.body.append(host)
+          const reports = [], events = []
+          let hits = 0, adopted = 0, transitionCleanup = 0, pluginCleanup = 0
+          const listener = () => hits++
+          const primary = new Error('ordinary transition cleanup failure')
+          const loggerFailure = new Error('application logger failure')
+          const plugin = {
+            name: 'observer',
+            install() { document.addEventListener('audit-ping', listener) },
+            destroy() { pluginCleanup++; document.removeEventListener('audit-ping', listener) },
+          }
+          const create = () => ({
+            render() {},
+            destroy() { transitionCleanup++; throw primary },
+          })
+          const carousel = new Carousel(host, [{ content: 'First' }, { content: 'Second' }], {
+            transitionDuration: 1000, plugins: [plugin],
+            transition: { kind, name: 'retiring', ...(kind === 'cover' ? { create } : { createSurfaces: create }) },
+          })
+          carousel.on('destroy', () => events.push('destroy'))
+          carousel.on('transition:error', () => events.push('error'))
+          carousel.on('transition:end', () => events.push('end'))
+          carousel.on('slide:change', () => events.push('change'))
+          document.dispatchEvent(new Event('audit-ping'))
+          carousel.next()
+          const active = carousel.getRenderState().phase
+          console.error = function (message, error) {
+            reports.push({ message, error, receiver: this })
+            if (logger === 'throws') throw loggerFailure
+            if (logger === 'rejects') return Promise.reject(loggerFailure)
+            if (logger === 'thenable') return { then(_, reject) { adopted++; reject(loggerFailure) } }
+          }
+          const before = unhandled.length
+          let threw = false
+          try {
+            try { carousel.destroy() } catch { threw = true }
+            carousel.destroy()
+            document.dispatchEvent(new Event('audit-ping'))
+            await new Promise(resolve => setTimeout(resolve, 30))
+            const observedCleanup = pluginCleanup
+            const clean = !host.querySelector('.carousel')
+            let reusable = false
+            const replacementHost = document.createElement('div')
+            replacementHost.style.width = '200px'
+            document.body.append(replacementHost)
+            const replacement = new Carousel(replacementHost, [{ content: 'Replacement' }], { transitionDuration: 0 })
+            try {
+              replacement.use(plugin)
+              reusable = replacement.unuse(plugin.name)
+            } catch { /* an unretired owner cannot be reused */ }
+            finally { replacement.destroy(); replacementHost.remove() }
+
+            results.push({ kind, logger, active, threw, transitionCleanup, pluginCleanup: observedCleanup,
+              events, hits, adopted, clean, reusable,
+              unhandled: unhandled.length - before,
+              reported: reports.length === 1 && reports[0].receiver === console &&
+                reports[0].message === 'Carousel: transition "retiring" failed' &&
+                reports[0].error === primary,
+            })
+          } finally {
+            document.removeEventListener('audit-ping', listener)
+            host.remove()
+          }
+        }
+      }
+    } finally {
+      console.error = original
+      window.removeEventListener('unhandledrejection', observe)
+    }
+    return results
+  }, `/${bundle}/index.js`)
+  expect(pageErrors).toEqual([])
+  expect(results).toEqual(['cover', 'surfaces'].flatMap(kind =>
+    ['normal', 'throws', 'rejects', 'thenable'].map(logger => ({
+      kind, logger, active: 'animation', threw: false, transitionCleanup: 1, pluginCleanup: 1,
+      events: ['destroy'], hits: 1, adopted: logger === 'thenable' ? 1 : 0,
+      clean: true, reusable: true, unhandled: 0, reported: true,
+    }))))
+})

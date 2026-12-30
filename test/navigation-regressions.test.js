@@ -3607,3 +3607,52 @@ for (const kind of ['cover', 'surfaces']) {
     }
   })
 }
+
+
+for (const kind of ['cover', 'surfaces']) {
+  test(`destroy retires an active ${kind} transition despite a failing error reporter`, async () => {
+    const original = console.error
+    const primary = new Error('ordinary transition cleanup failure')
+    const secondary = new Error('application logger failure')
+    const cases = []
+    try {
+      for (const logger of ['normal', 'throws', 'thenable']) {
+        const reports = []
+        let transitionCleanup = 0, pluginCleanup = 0, destroyEvents = 0, adopted = 0
+        const create = () => ({
+          render() {},
+          destroy() { transitionCleanup++; throw primary },
+        })
+        const plugin = { name: 'observed-owner', install() {}, destroy() { pluginCleanup++ } }
+        const observers = ResizeObserver.instances.size
+        const { carousel, host, viewport } = mount(300, 3, {
+          transitionDuration: 100, plugins: [plugin],
+          transition: { kind, name: 'retiring', ...(kind === 'cover' ? { create } : { createSurfaces: create }) },
+        })
+        viewport.ownerDocument = document
+        carousel.on('destroy', () => destroyEvents++)
+        carousel.next()
+        assert.equal(carousel.getRenderState().phase, 'animation')
+        console.error = function (message, error) {
+          reports.push([message, error, this === console])
+          if (logger === 'throws') throw secondary
+          if (logger === 'thenable') return { then(_, reject) { adopted++; reject(secondary) } }
+        }
+        let thrown = null
+        try { carousel.destroy() } catch (error) { thrown = error }
+        carousel.destroy()
+        await new Promise(resolve => setImmediate(resolve))
+        cases.push({ logger, thrown, transitionCleanup, pluginCleanup, destroyEvents, adopted,
+          retired: host.children.length === 0,
+          observers: ResizeObserver.instances.size === observers,
+          reported: reports.length === 1 && reports[0][0] === 'Carousel: transition "retiring" failed' &&
+            reports[0][1] === primary && reports[0][2],
+        })
+      }
+    } finally { console.error = original }
+    assert.deepEqual(cases, ['normal', 'throws', 'thenable'].map(logger => ({
+      logger, thrown: null, transitionCleanup: 1, pluginCleanup: 1, destroyEvents: 1,
+      adopted: logger === 'thenable' ? 1 : 0, retired: true, observers: true, reported: true,
+    })))
+  })
+}

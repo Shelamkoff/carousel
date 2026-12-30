@@ -17,6 +17,15 @@ import { SurfaceTransition, isSurfaceTransition } from './transitions/SurfaceTra
 
 const ownedPluginInstances = new WeakSet()
 
+// Once teardown begins, diagnostics must not interrupt release or create a
+// secondary unhandled rejection, even if the application replaces its logger.
+function reportTeardownError(message, error) {
+  try {
+    const result = console.error(message, error)
+    if (result !== undefined) void Promise.resolve(result).catch(() => {})
+  } catch { /* continue releasing the carousel */ }
+}
+
 /**
  * Position-first carousel.
  *
@@ -625,7 +634,7 @@ export class Carousel {
   #reportTransitionError(name, error) {
     const normalized = error instanceof Error ? error : new Error(String(error))
     if (this.#destroyed) {
-      console.error(`Carousel: transition "${name}" failed`, normalized)
+      reportTeardownError(`Carousel: transition "${name}" failed`, normalized)
       return
     }
     this.#dispatchEvents(() => this.#events.emit('transition:error', { name, error: normalized }))
@@ -1541,12 +1550,7 @@ export class Carousel {
     for (const name of [...this.#plugins.keys()].reverse()) {
       try { this.unuse(name) }
       catch (error) {
-        // Reporting is best-effort; a host logger must not interrupt teardown
-        // or introduce an unhandled rejection of its own.
-        try {
-          const result = console.error(`Carousel: plugin "${name}" failed to destroy`, error)
-          if (result !== undefined) void Promise.resolve(result).catch(() => {})
-        } catch { /* continue releasing the carousel */ }
+        reportTeardownError(`Carousel: plugin "${name}" failed to destroy`, error)
       }
     }
     this.#installingPluginNames.clear()
