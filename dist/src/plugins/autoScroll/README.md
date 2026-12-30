@@ -35,6 +35,8 @@ Moves the gallery continuously using the core's animation clock and physical pos
 | `pauseOnInteraction` | `false` | With `true`, pointer interaction or manual navigation stops requested scrolling until `start()` is called. Otherwise scrolling resumes after the gesture/navigation ends. |
 | `respectReducedMotion` | `true` | Pause while `prefers-reduced-motion: reduce` is active. Explicit `start()` does not override this preference. |
 
+The focus pause includes controls assigned to a slide’s slots, including an already focused control when installing the plugin in an open or closed shadow tree. Moving between controls within the carousel does not transiently resume a paused controller.
+
 The plugin tracks touch, pen contact and primary mouse button presses. It ignores a `pointerdown` event if an earlier listener called `preventDefault()`.
 
 Hidden documents and held pointers always suspend movement. Resuming uses a fresh time origin, so time spent in a hidden tab or paused state does not move the gallery forward. Multiple pointers keep it paused until all are released. Explicit `start()` can override the current hover/focus pause, so an application-owned play button inside the carousel can resume movement. The next pointer entry or focus move pauses it again. Hidden documents, held pointers and respected reduced-motion preferences cannot be overridden by `start()`.

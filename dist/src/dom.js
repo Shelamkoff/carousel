@@ -26,6 +26,31 @@ export function isValueControl(element) {
 
 const formControls = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'FIELDSET', 'OPTION', 'OPTGROUP'])
 
+/**
+ * A focused slotted control belongs to the rendered slide even when it is
+ * not a DOM descendant. Inspect owned slots rather than relying on
+ * target.assignedSlot, which is hidden for a closed shadow root.
+ */
+export function containsFocusTarget(root, target) {
+  if (!root || !target) return false
+  if (root.contains?.(target)) return true
+  if (!root.getRootNode?.()?.host) return false
+  for (const slot of root.querySelectorAll?.('slot') ?? []) {
+    for (const assigned of slot.assignedElements?.({ flatten: true }) ?? []) {
+      if (assigned === target || assigned.contains?.(target)) return true
+    }
+  }
+  return false
+}
+
+/** Resolve focus from the owning tree, including slotted controls in ancestor trees. */
+export function hasFocusWithin(root, ownerDocument) {
+  for (let tree = root?.getRootNode?.(); tree; tree = tree.host?.getRootNode?.()) {
+    if (containsFocusTarget(root, tree.activeElement)) return true
+  }
+  return containsFocusTarget(root, ownerDocument?.activeElement)
+}
+
 /** Inert copies must also stay outside form submission and constraint validation. */
 export function disableCopyControl(element) {
   if (formControls.has(element.tagName)) element.disabled = true

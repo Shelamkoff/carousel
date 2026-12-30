@@ -1,4 +1,4 @@
-import { createHeldPointers, listenMediaQuery } from '../dom.js'
+import { containsFocusTarget, createHeldPointers, hasFocusWithin, listenMediaQuery } from '../dom.js'
 
 function validateMotion(speed, direction) {
   if (!Number.isFinite(speed) || speed <= 0) {
@@ -145,8 +145,7 @@ export function createAutoScroll(options = {}) {
       const preference = view?.matchMedia?.('(prefers-reduced-motion: reduce)')
       hidden = document?.hidden === true
       hovered = pauseOnHover && !!root?.matches?.(':hover')
-      // In a shadow tree document.activeElement points at the host.
-      focused = pauseOnFocus && !!root?.contains?.(root.getRootNode?.()?.activeElement ?? document?.activeElement)
+      focused = pauseOnFocus && hasFocusWithin(root, document)
       reducedMotion = respectReducedMotion && preference?.matches === true
 
       if (pauseOnHover) {
@@ -157,7 +156,7 @@ export function createAutoScroll(options = {}) {
         // Slide content can stop focus events before they bubble to the root.
         listen(root, 'focusin', () => { focused = true; ignoreFocus = false; reconcile() }, true)
         listen(root, 'focusout', event => {
-          if (root.contains(event.relatedTarget)) return
+          if (containsFocusTarget(root, event.relatedTarget)) return
           focused = false
           ignoreFocus = false
           reconcile()

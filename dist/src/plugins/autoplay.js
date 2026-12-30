@@ -1,4 +1,4 @@
-import { createHeldPointers } from '../dom.js'
+import { containsFocusTarget, createHeldPointers, hasFocusWithin } from '../dom.js'
 import { canNavigate } from './navigation.js'
 
 /**
@@ -193,8 +193,7 @@ export function createAutoplay(options = {}) {
       eventWindow = document?.defaultView ?? globalThis.window ?? null
       hidden = document?.hidden === true
       hovered = pauseOnHover && !!root?.matches?.(':hover')
-      // In a shadow tree document.activeElement points at the host.
-      focused = pauseOnFocus && !!root?.contains?.(root.getRootNode?.()?.activeElement ?? document?.activeElement)
+      focused = pauseOnFocus && hasFocusWithin(root, document)
       lastIndex = context.getIndex()
       lastCount = context.getSlideCount()
 
@@ -218,7 +217,7 @@ export function createAutoplay(options = {}) {
           suspendOrResume()
         }, true)
         listen(root, 'focusout', event => {
-          if (root?.contains?.(event.relatedTarget)) return
+          if (containsFocusTarget(root, event.relatedTarget)) return
           focused = false
           ignoreFocus = false
           suspendOrResume()
