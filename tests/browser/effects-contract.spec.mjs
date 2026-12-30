@@ -401,3 +401,128 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
     expect(result.newer).toBe('margin-top: 9px !important;')
   })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test('overlapping shorthand and longhand effect owners release independently (' + entry + ')', async ({ page }) => {
+    const observations = await page.evaluate(async entry => {
+      const { Carousel, createSlideEffect } = await import(entry)
+      const host = document.createElement('div')
+      host.style.width = '500px'
+      document.body.append(host)
+      const carousel = new Carousel(host, [{ content: '<div class="card">A</div>' }, { content: 'B' }],
+        { transitionDuration: 0 })
+      const card = carousel.getSlideElement(0).querySelector('.card')
+      const values = () => ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'].map(name =>
+        [card.style.getPropertyValue(name), card.style.getPropertyPriority(name)])
+      let margin = '10px'
+      const effect = (name, property, getValue) => createSlideEffect({ name, create({ setStyle }) {
+        return { render() { setStyle(card, property, getValue()) } }
+      } })
+      const output = []
+      const original = [['', ''], ['', ''], ['', ''], ['7px', 'important']]
+      try {
+        for (const reverse of [false, true]) {
+          card.style.cssText = 'margin-left:7px !important'
+          margin = '10px'
+          const shorthand = effect('short', 'margin', () => margin)
+          const longhand = effect('long', 'margin-left', () => '20px')
+          carousel.use(shorthand)
+          carousel.use(longhand)
+          output.push([values(), [['10px', ''], ['10px', ''], ['10px', ''], ['20px', '']]])
+          margin = '12px'
+          carousel.next()
+          output.push([values(), [['12px', ''], ['12px', ''], ['12px', ''], ['20px', '']]])
+          if (reverse) {
+            carousel.unuse(longhand.name)
+            output.push([values(), Array.from({ length: 4 }, () => ['12px', ''])])
+            carousel.unuse(shorthand.name)
+          } else {
+            carousel.unuse(shorthand.name)
+            output.push([values(), [['', ''], ['', ''], ['', ''], ['20px', '']]])
+            carousel.unuse(longhand.name)
+          }
+          output.push([values(), original])
+          carousel.prev()
+        }
+
+        // A later application write is not owned by either effect.
+        margin = '10px'
+        const shorthand = effect('short', 'margin', () => margin)
+        const longhand = effect('long', 'margin-left', () => '20px')
+        carousel.use(shorthand)
+        carousel.use(longhand)
+        card.style.setProperty('margin-top', '9px', 'important')
+        carousel.unuse(shorthand.name)
+        output.push([values(), [['9px', 'important'], ['', ''], ['', ''], ['20px', '']]])
+        carousel.unuse(longhand.name)
+        output.push([values(), [['9px', 'important'], ['', ''], ['', ''], ['7px', 'important']]])
+
+        // Separately named claims from a single effect also release independently.
+        card.style.cssText = 'margin-left:7px !important'
+        let useMargin = true
+        const both = createSlideEffect({ name: 'both', create({ setStyle }) {
+          return { render() {
+            setStyle(card, 'margin', useMargin ? '10px' : null)
+            setStyle(card, 'margin-left', '20px')
+          } }
+        } })
+        carousel.use(both)
+        useMargin = false
+        carousel.next()
+        output.push([values(), [['', ''], ['', ''], ['', ''], ['20px', '']]])
+        carousel.unuse(both.name)
+        output.push([values(), original])
+
+        // Later shorthand acquisition also takes precedence over an already
+        // installed longhand, and releases only its own declarations.
+        const firstLong = effect('first-long', 'margin-left', () => '20px')
+        const secondShort = effect('second-short', 'margin', () => '10px')
+        carousel.use(firstLong)
+        carousel.use(secondShort)
+        output.push([values(), Array.from({ length: 4 }, () => ['10px', ''])])
+        carousel.unuse(secondShort.name)
+        output.push([values(), [['', ''], ['', ''], ['', ''], ['20px', '']]])
+        carousel.unuse(firstLong.name)
+        output.push([values(), original])
+
+        // A variable-backed host shorthand retains its native serialization
+        // when an effect's value changes on subsequent frames.
+        card.style.cssText = 'margin: var(--host-margin) !important'
+        const originalVariable = card.style.cssText
+        margin = '10px'
+        const variable = effect('variable', 'margin', () => margin)
+        carousel.use(variable)
+        margin = '12px'
+        carousel.prev()
+        carousel.unuse(variable.name)
+        output.push([card.style.cssText, originalVariable])
+
+        // A custom element can synchronously uninstall an effect from its
+        // style callback. It must not be written again by the retired claim.
+        let retire = null
+        customElements.define('ledger-style-probe', class extends HTMLElement {
+          static observedAttributes = ['style']
+          attributeChangedCallback() {
+            const callback = retire
+            retire = null
+            callback?.()
+          }
+        })
+        const target = document.createElement('ledger-style-probe')
+        target.style.cssText = 'margin-left:7px !important'
+        card.append(target)
+        let enabled = false
+        const reentrant = createSlideEffect({ name: 'reentrant', create({ setStyle }) {
+          return { render() { if (enabled) setStyle(target, 'margin', '10px') } }
+        } })
+        carousel.use(reentrant)
+        enabled = true
+        retire = () => carousel.unuse(reentrant.name)
+        carousel.next()
+        output.push([target.style.cssText, 'margin-left: 7px !important;'])
+        return output
+      } finally { carousel.destroy(); host.remove() }
+    }, entry)
+    for (const [actual, expected] of observations) expect(actual).toEqual(expected)
+  })
+}
