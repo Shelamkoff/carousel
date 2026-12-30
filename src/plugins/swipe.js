@@ -2,6 +2,18 @@ import { isValueControl, primaryButtonPressed } from '../dom.js'
 import { getLastSlideIndex } from '../navigation.js'
 import { navigationTarget } from './navigation.js'
 
+// Swipe owns this one core longhand while installed. Preserve the full
+// author declaration (including priority) and distinguish later host writes.
+const readTouchAction = style => ({
+  value: style.getPropertyValue?.('touch-action') ?? style.touchAction ?? '',
+  priority: style.getPropertyPriority?.('touch-action') ?? '',
+})
+const sameTouchAction = (left, right) => left?.value === right?.value && left?.priority === right?.priority
+function writeTouchAction(style, { value, priority }) {
+  if (typeof style.getPropertyValue === 'function') style.setProperty('touch-action', value, priority)
+  else style.touchAction = value
+}
+
 /**
  * Swipe plugin — position-first drag.
  *
@@ -37,7 +49,8 @@ export function createSwipe(options = {}) {
   let startY = 0
   let startPosition = 0
   let startIndex = 0
-  let previousTouchAction = ''
+  let previousTouchAction = null
+  let appliedTouchAction = null
   let dragging = false
   let trackMoved = false
   let interruptedSnap = false
@@ -271,11 +284,16 @@ export function createSwipe(options = {}) {
         if (ownerDocument.hidden) interrupt()
       }, { signal })
 
-      previousTouchAction = viewport.style.touchAction
       const updateTouchAction = () => {
-        if (viewport) viewport.style.touchAction = context.options?.orientation === 'vertical'
-          ? 'pan-x pinch-zoom'
-          : 'pan-y pinch-zoom'
+        if (!viewport) return
+        const style = viewport.style
+        const current = readTouchAction(style)
+        if (!appliedTouchAction || !sameTouchAction(current, appliedTouchAction)) {
+          previousTouchAction = current
+        }
+        const value = context.options?.orientation === 'vertical' ? 'pan-x pinch-zoom' : 'pan-y pinch-zoom'
+        writeTouchAction(style, { value, priority: current.priority })
+        appliedTouchAction = readTouchAction(style)
       }
       updateTouchAction()
       onDragStart = e => e.preventDefault()
@@ -306,8 +324,10 @@ export function createSwipe(options = {}) {
       // Abort all listeners at once (viewport + window)
       abortController?.abort()
       abortController = null
-      if (viewport) viewport.style.touchAction = previousTouchAction
-      previousTouchAction = ''
+      if (viewport && previousTouchAction && sameTouchAction(readTouchAction(viewport.style), appliedTouchAction)) {
+        writeTouchAction(viewport.style, previousTouchAction)
+      }
+      previousTouchAction = appliedTouchAction = null
       viewport = null
       onDown = null
       onMove = null

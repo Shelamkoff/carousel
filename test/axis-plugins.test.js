@@ -638,3 +638,44 @@ test('interrupted snaps and claimed-axis drags still settle when cancelled', () 
     }
   }
 })
+
+test('swipe restores touch-action priority and later application writes', () => {
+  const { context, viewport } = fixture({ orientation: 'horizontal' })
+  const values = new Map()
+  viewport.style = {
+    getPropertyValue: name => values.get(name)?.value ?? '',
+    getPropertyPriority: name => values.get(name)?.priority ?? '',
+    setProperty(name, value, priority = '') { if (value) values.set(name, { value, priority }); else values.delete(name) },
+    removeProperty(name) { values.delete(name) },
+    get touchAction() { return this.getPropertyValue('touch-action') },
+    set touchAction(value) { this.setProperty('touch-action', value) },
+  }
+  const read = () => [viewport.style.getPropertyValue('touch-action'), viewport.style.getPropertyPriority('touch-action')]
+  const swipe = createSwipe()
+  viewport.style.setProperty('touch-action', 'manipulation', 'important')
+  viewport.style.setProperty('background-color', 'red')
+  swipe.install(context)
+  assert.deepEqual(read(), ['pan-y pinch-zoom', 'important'])
+  swipe.destroy()
+  assert.deepEqual(read(), ['manipulation', 'important'])
+
+  swipe.install(context)
+  viewport.style.setProperty('touch-action', 'pan-x', 'important')
+  swipe.destroy()
+  assert.deepEqual(read(), ['pan-x', 'important'], 'later host write wins without another orientation update')
+
+  swipe.install(context)
+  viewport.style.setProperty('touch-action', 'none', 'important')
+  context.options.orientation = 'vertical'
+  context.emit('resize')
+  assert.deepEqual(read(), ['pan-x pinch-zoom', 'important'])
+  swipe.destroy()
+  assert.deepEqual(read(), ['none', 'important'], 'orientation update captures the latest host baseline')
+
+  viewport.style.removeProperty('touch-action')
+  swipe.install(context)
+  assert.deepEqual(read(), ['pan-x pinch-zoom', ''])
+  swipe.destroy()
+  assert.deepEqual(read(), ['', ''])
+  assert.equal(viewport.style.getPropertyValue('background-color'), 'red', 'unrelated style is never touched')
+})
