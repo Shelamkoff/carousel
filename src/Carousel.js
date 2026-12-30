@@ -947,9 +947,21 @@ export class Carousel {
     const duration = durationOverride ?? this.#duration()
     this.#selectedIndex = index
     this.#transitionDirection = Math.sign(targetPos - this.#position)
-    if (isViewportTransition(this.#resolvedOptions.transition) || isSurfaceTransition(this.#resolvedOptions.transition)) {
-      this.#performViewportTransition(targetPos, duration)
-    } else if (this.#resolvedOptions.transition === 'fade' && (this.#resolvedOptions.slidesPerView ?? 1) <= 1) {
+    const definition = this.#resolvedOptions.transition
+    let decorative
+    try {
+      decorative = isViewportTransition(definition) ? 'cover'
+        : isSurfaceTransition(definition) ? 'surfaces' : null
+    } catch (error) {
+      this.#failTransitionSetup(definition, error, targetPos, epoch)
+      return
+    }
+    // A structural definition accessor may retire this navigation while
+    // resolving the transition kind, even when it returns normally.
+    if (this.#destroyed || this.#navigationEpoch !== epoch) return
+    if (decorative) {
+      this.#performViewportTransition(targetPos, duration, definition, decorative)
+    } else if (definition === 'fade' && (this.#resolvedOptions.slidesPerView ?? 1) <= 1) {
       this.#position = targetPos
       this.#performFade(previous, index, targetPos, duration)
     } else {
@@ -966,25 +978,53 @@ export class Carousel {
     if (!this.#destroyed && this.#navigationEpoch === epoch) this.#publishRenderState('idle')
   }
 
+  /** Setup failures before an owner exists share the normal transition boundary. */
+  #failTransitionSetup(definition, error, targetPos, epoch) {
+    let name = 'custom'
+    try {
+      const candidate = typeof definition === 'string' ? definition : definition?.name
+      if (typeof candidate === 'string' && candidate.trim()) name = candidate
+    } catch { /* an inaccessible name must not hide the original setup error */ }
+    if (this.#destroyed || this.#navigationEpoch !== epoch) {
+      this.#reportTransitionError(name, error)
+      return
+    }
+    const stoppedEpoch = this.#stopAllAnimations()
+    this.#reportTransitionError(name, error)
+    if (this.#destroyed || this.#navigationEpoch !== stoppedEpoch) return
+    this.#position = targetPos
+    if (this.#render()) this.#onAnimationComplete()
+  }
+
   /** Cover the complete viewport, commit the destination, then reveal it. */
-  #performViewportTransition(targetPos, duration) {
+  #performViewportTransition(targetPos, duration, definition, kind) {
     const viewport = this.#trackRenderer.getViewport()
     if (duration <= 0 || !viewport) {
       this.#position = targetPos
       this.#completeImmediateTransition()
       return
     }
-    const definition = this.#resolvedOptions.transition
-    const transition = isSurfaceTransition(definition)
-      ? new SurfaceTransition(viewport, definition, {
-        fromElement: this.getSlideElement(this.#prevIndex), toElement: this.getSlideElement(this.#selectedIndex),
-        trackElement: this.#trackRenderer.getTrack(), fromIndex: this.#prevIndex, toIndex: this.#selectedIndex,
-        direction: targetPos < this.#position ? -1 : 1, orientation: this.#resolvedOptions.orientation,
-        viewportSize: this.#trackRenderer.viewportSize,
-      })
-      : new ViewportTransition(viewport, definition, targetPos < this.#position)
     const epoch = this.#navigationEpoch
     const current = () => !this.#destroyed && this.#navigationEpoch === epoch
+    let transition
+    try {
+      transition = kind === 'surfaces'
+        ? new SurfaceTransition(viewport, definition, {
+          fromElement: this.getSlideElement(this.#prevIndex), toElement: this.getSlideElement(this.#selectedIndex),
+          trackElement: this.#trackRenderer.getTrack(), fromIndex: this.#prevIndex, toIndex: this.#selectedIndex,
+          direction: targetPos < this.#position ? -1 : 1, orientation: this.#resolvedOptions.orientation,
+          viewportSize: this.#trackRenderer.viewportSize,
+        })
+        : new ViewportTransition(viewport, definition, targetPos < this.#position)
+    } catch (error) {
+      this.#failTransitionSetup(definition, error, targetPos, epoch)
+      return
+    }
+    if (!current()) {
+      // The uninitialized owner has no live renderer or attached layer.
+      transition.destroy()
+      return
+    }
     const active = () => current() && this.#viewportTransition === transition
     this.#viewportTransition = transition
     const fail = error => {

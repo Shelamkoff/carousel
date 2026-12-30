@@ -157,3 +157,138 @@ for (const kind of ['cover', 'surfaces']) {
     })
   }
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test(`decorative transition setup accessor failures settle and unlock navigation (${entry})`, async ({ page }) => {
+    await page.route('**/__transition_setup_error__', route => route.fulfill({
+      contentType: 'text/html', body: `<!doctype html>
+        <link rel="stylesheet" href="/styles/carousel.css">
+        <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>`,
+    }))
+    await page.goto('/__transition_setup_error__')
+    const results = await page.evaluate(async entry => {
+      const { Carousel } = await import(entry)
+      const results = []
+      for (const kind of ['cover', 'surfaces']) for (const stage of ['lookup', 'construction', 'name']) {
+        const host = document.createElement('main')
+        host.style.width = '400px'
+        document.body.append(host)
+        let armed = false, reads = 0, creates = 0
+        const failure = new Error('setup accessor')
+        const create = () => { creates++; return { render() {} } }
+        const definition = {
+          kind,
+          get name() {
+            if (armed && (stage === 'name' || stage === 'construction' && ++reads === 3)) throw failure
+            return 'setup-' + kind
+          },
+          get [kind === 'cover' ? 'create' : 'createSurfaces']() {
+            if (armed && stage === 'lookup') throw failure
+            return create
+          },
+        }
+        const carousel = new Carousel(host, ['A','B','C'].map(content => ({ content })), {
+          transition: definition, transitionDuration: 60, loop: true,
+        })
+        const events = []
+        carousel.on('transition:error', ({ name, error }) => events.push(['error', name, error === failure]))
+        carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+        carousel.on('slide:change', ({ index }) => events.push(['change', index]))
+        let thrown = null
+        try {
+          armed = true
+          try { carousel.next() } catch (error) { thrown = error === failure }
+          const initial = {
+            index: carousel.getIndex(), phase: carousel.getRenderState().phase,
+            events: [...events], overlays: host.querySelectorAll('.carousel__transition').length,
+            creates,
+          }
+          armed = false
+          const settled = new Promise(resolve => carousel.once('transition:end', resolve))
+          carousel.next()
+          await Promise.race([settled, new Promise(resolve => setTimeout(resolve, 300))])
+          results.push({ kind, stage, thrown, initial,
+            retry: { index: carousel.getIndex(), events: events.slice(initial.events.length), creates,
+              overlays: host.querySelectorAll('.carousel__transition').length },
+          })
+        } finally { carousel.destroy(); host.remove() }
+      }
+      return results
+    }, entry)
+    for (const { kind, stage, thrown, initial, retry } of results) {
+      expect(thrown, kind + ':' + stage).toBeNull()
+      expect(initial).toEqual({ index: 1, phase: 'idle',
+        events: [['error', stage === 'name' ? 'custom' : 'setup-' + kind, true], ['end', 1], ['change', 1]], overlays: 0, creates: 0 })
+      expect(retry).toEqual({ index: 2, events: [['end', 2], ['change', 2]], creates: 1, overlays: 0 })
+    }
+  })
+}
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test(`decorative transition setup does not revive a navigation retired by accessors (${entry})`, async ({ page }) => {
+    await page.route('**/__transition_setup_reentry__', route => route.fulfill({
+      contentType: 'text/html', body: `<!doctype html>
+        <link rel="stylesheet" href="/styles/carousel.css">
+        <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>`,
+    }))
+    await page.goto('/__transition_setup_reentry__')
+    const results = await page.evaluate(async entry => {
+      const { Carousel } = await import(entry)
+      const results = []
+      for (const kind of ['cover', 'surfaces']) for (const stage of ['lookup', 'construction']) {
+        for (const replacement of ['update', 'destroy']) {
+          const host = document.createElement('main')
+          host.style.width = '400px'
+          document.body.append(host)
+          const events = []
+          let carousel, armed = false, reads = 0, retired = false, creations = 0
+          const retire = () => {
+            if (retired) return
+            retired = true
+            if (replacement === 'update') carousel.update({ transition: 'slide', transitionDuration: 0 })
+            else carousel.destroy()
+          }
+          const create = () => { creations++; return { render() {} } }
+          const definition = {
+            kind,
+            get name() {
+              if (armed && stage === 'construction' && ++reads === 3) retire()
+              return 'retiring-' + kind
+            },
+            get [kind === 'cover' ? 'create' : 'createSurfaces']() {
+              if (armed && stage === 'lookup') retire()
+              return create
+            },
+          }
+          carousel = new Carousel(host, [{ content: 'A' }, { content: 'B' }, { content: 'C' }], {
+            transition: definition, transitionDuration: 60,
+          })
+          carousel.on('transition:error', ({ error }) => events.push(['error', error.message]))
+          carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+          carousel.on('slide:change', ({ index }) => events.push(['change', index]))
+          try {
+            armed = true
+            carousel.next()
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            const state = {
+              retired, creations, events: [...events], overlays: host.querySelectorAll('.carousel__transition').length,
+              destroyed: !host.querySelector('.carousel'),
+            }
+            if (replacement === 'update') {
+              carousel.goTo(2)
+              state.retry = { index: carousel.getIndex(), events: events.slice(state.events.length) }
+            }
+            results.push({ kind, stage, replacement, state })
+          } finally { carousel.destroy(); host.remove() }
+        }
+      }
+      return results
+    }, entry)
+    for (const { kind, stage, replacement, state } of results) {
+      expect(state, kind + ':' + stage + ':' + replacement).toEqual({
+        retired: true, creations: 0, events: [], overlays: 0, destroyed: replacement === 'destroy',
+        ...(replacement === 'update' ? { retry: { index: 2, events: [['end', 2], ['change', 2]] } } : {}),
+      })
+    }
+  })
+}

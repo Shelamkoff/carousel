@@ -683,3 +683,42 @@ test('option snapshot failures leave nested successful updates intact and retain
   carousel.update({ breakpoints: undefined })
   assert.equal(carousel.getRenderState().step, 412)
 })
+
+test('transition setup accessor failures report once and settle without locking navigation', t => {
+  for (const kind of ['cover', 'surfaces']) for (const stage of ['lookup', 'construction']) {
+    let armed = false, reads = 0
+    const failure = new Error(kind + ':' + stage)
+    const create = () => ({ render() {} })
+    const definition = {
+      kind,
+      get name() {
+        if (armed && stage === 'construction' && ++reads === 3) throw failure
+        return 'setup-' + kind
+      },
+      get [kind === 'cover' ? 'create' : 'createSurfaces']() {
+        if (armed && stage === 'lookup') throw failure
+        return create
+      },
+    }
+    const { carousel, host } = createCarousel(t, { transition: definition, transitionDuration: 100, loop: true })
+    const events = []
+    carousel.on('transition:error', ({ name, error }) => events.push(['error', name, error]))
+    carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+    carousel.on('slide:change', ({ index }) => events.push(['change', index]))
+    armed = true
+    assert.doesNotThrow(() => carousel.next())
+    assert.equal(carousel.getIndex(), 2)
+    assert.deepEqual(events, [['error', 'setup-' + kind, failure], ['end', 2], ['change', 2]])
+    assert.equal(carousel.getRenderState().phase, 'idle')
+    assert.equal(host.querySelector('.carousel__transition'), null)
+    armed = false
+    // This small DOM fixture normally uses global document as its fallback;
+    // a real surface owner receives its viewport's document explicitly.
+    host.querySelector('.carousel__viewport').ownerDocument = globalThis.document
+    carousel.next()
+    frame(150)
+    assert.equal(carousel.getIndex(), 0)
+    assert.deepEqual(events.slice(3), [['end', 0], ['change', 0]])
+    carousel.destroy()
+  }
+})
