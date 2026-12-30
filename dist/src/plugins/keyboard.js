@@ -1,5 +1,16 @@
 import { isValueControl } from '../dom.js'
 
+/** A native scrolling descendant owns arrows only on its scrollable axis. */
+function ownsArrowScroll(element, vertical) {
+  const hasOverflow = vertical ? element?.scrollHeight > element?.clientHeight
+    : element?.scrollWidth > element?.clientWidth
+  if (!hasOverflow) return false
+  const style = element.ownerDocument?.defaultView?.getComputedStyle?.(element)
+  const overflow = vertical ? style?.overflowY : style?.overflowX
+  // Native ownership does not depend on direction or the current scroll edge.
+  return overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay'
+}
+
 /**
  * Keyboard plugin — arrow key navigation.
  *
@@ -56,16 +67,23 @@ export function createKeyboard(options = {}) {
           }
         }
 
+        const vertical = context.options?.orientation === 'vertical'
+        const sameAxisArrow = vertical ? e.key === 'ArrowUp' || e.key === 'ArrowDown'
+          : e.key === 'ArrowLeft' || e.key === 'ArrowRight'
+        // In document scope, body-focused keyboard navigation is intentional.
+        // Only a scroll region in a composed path belonging to this carousel
+        // can take over one of its axis arrows.
+        const localArrow = sameAxisArrow && !!root && path.includes(root)
         for (const node of path.length ? path : [e.target]) {
           const element = /** @type {HTMLElement} */ (node)
           if (isValueControl(element)) return
           if (node === root) break
+          if (localArrow && ownsArrowScroll(element, vertical)) return
           // A nested carousel owns its keys even when its orthogonal axis
           // leaves a particular arrow key available for native page scrolling.
           if (element?.classList?.contains?.('carousel')) return
         }
 
-        const vertical = context.options?.orientation === 'vertical'
         if (e.key === (vertical ? 'ArrowUp' : 'ArrowLeft')) {
           e.preventDefault()
           context.prev()

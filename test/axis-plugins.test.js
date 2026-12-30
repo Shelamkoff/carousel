@@ -679,3 +679,52 @@ test('swipe restores touch-action priority and later application writes', () => 
   assert.deepEqual(read(), ['', ''])
   assert.equal(viewport.style.getPropertyValue('background-color'), 'red', 'unrelated style is never touched')
 })
+
+test('keyboard leaves actual scrollable descendants in charge of same-axis arrows', () => {
+  const { context, viewport, eventWindow, state } = fixture({ orientation: 'vertical' })
+  eventWindow.getComputedStyle = element => element.style
+  const scroll = (x, y, overflowX = 'auto', overflowY = 'auto') => Object.assign(node(), {
+    ownerDocument: viewport.ownerDocument,
+    scrollWidth: x ? 300 : 100, clientWidth: 100,
+    scrollHeight: y ? 300 : 100, clientHeight: 100,
+    style: { overflowX, overflowY },
+  })
+  const vertical = scroll(false, true), horizontal = scroll(true, false)
+  const hidden = scroll(true, true, 'hidden', 'hidden'), empty = scroll(false, false)
+  const child = node('button')
+  const keyboard = createKeyboard()
+  keyboard.install(context)
+  try {
+    const press = (key, path) => emit(viewport, 'keydown', { key, composedPath: () => path }).defaultPrevented
+    assert.equal(press('ArrowDown', [vertical, viewport]), false)
+    assert.equal(press('ArrowUp', [child, vertical, viewport]), false)
+    assert.equal(press('ArrowRight', [vertical, viewport]), false)
+    assert.deepEqual(state.navigations, [])
+    assert.equal(press('ArrowDown', [horizontal, viewport]), true)
+    assert.equal(press('ArrowDown', [hidden, viewport]), true)
+    assert.equal(press('ArrowDown', [empty, viewport]), true)
+    assert.equal(press('Home', [vertical, viewport]), true)
+    assert.equal(press('End', [vertical, viewport]), true)
+    context.options.orientation = 'horizontal'
+    assert.equal(press('ArrowRight', [horizontal, viewport]), false)
+    assert.equal(press('ArrowLeft', [child, horizontal, viewport]), false)
+    assert.equal(press('ArrowRight', [vertical, viewport]), true)
+    Object.assign(viewport, { scrollWidth: 400, clientWidth: 100 }); viewport.style.overflowX = 'auto'
+    assert.equal(press('ArrowRight', [viewport]), true, 'carousel root still owns navigation')
+    assert.deepEqual(state.navigations, ['next', 'next', 'next', 0, 4, 'next', 'next'])
+  } finally { keyboard.destroy() }
+})
+
+test('document keyboard does not give page-body overflow a carousel-local scroll exemption', () => {
+  const { context, viewport, eventWindow, state } = fixture({ orientation: 'horizontal' })
+  const body = Object.assign(node('body'), { scrollWidth: 900, clientWidth: 300, style: { overflowX: 'auto' } })
+  const document = Object.assign(new EventTarget(), { body, activeElement: body, defaultView: eventWindow })
+  body.ownerDocument = viewport.ownerDocument = document
+  eventWindow.getComputedStyle = element => element.style
+  const keyboard = createKeyboard({ scope: 'document' })
+  keyboard.install(context)
+  try {
+    assert.equal(emit(document, 'keydown', { key: 'ArrowRight', composedPath: () => [body, document, eventWindow] }).defaultPrevented, true)
+    assert.deepEqual(state.navigations, ['next'])
+  } finally { keyboard.destroy() }
+})
