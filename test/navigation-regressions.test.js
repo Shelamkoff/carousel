@@ -3543,3 +3543,21 @@ test('decorative snapshot scroll restoration keeps the coordinate fallback in a 
     assert.deepEqual([inner.scrollLeft, inner.scrollTop], [-125, 90])
   } finally { carousel.destroy() }
 })
+
+
+test('fade retires its transition suppression without overwriting newer authored transition', () => {
+  const { carousel } = mount(300, 2, { transition: 'fade', transitionDuration: 100 })
+  const slide = carousel.getSlideElement(0)
+  try {
+    slide.style.setProperty('transition', 'color 200ms')
+    carousel.next()
+    assert.equal(slide.style.getPropertyValue('transition'), 'none')
+    slide.style.setProperty('transition', 'background-color 300ms')
+    frame(120)
+    assert.equal(slide.style.getPropertyValue('transition'), 'background-color 300ms')
+    carousel.prev()
+    assert.equal(slide.style.getPropertyValue('transition'), 'none')
+    carousel.update({ gap: 8 })
+    assert.equal(slide.style.getPropertyValue('transition'), 'background-color 300ms')
+  } finally { carousel.destroy() }
+})

@@ -645,3 +645,64 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
     })
   }
 }
+
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test(`fade preserves authored transition declarations and newer writes (${entry})`, async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    for (const orientation of ['horizontal', 'vertical']) {
+      for (const completion of ['normal', 'cancel', 'destroy']) {
+        for (const profile of ['partial', 'mixed', 'full', 'variable', 'updated', 'empty']) {
+          const start = await page.evaluate(async ({ entry, orientation, profile }) => {
+            const { Carousel } = await import(entry)
+            const host = document.createElement('div')
+            host.style.width = '360px'
+            document.body.append(host)
+            const carousel = new Carousel(host, [{ content: 'a' }, { content: 'b' }],
+              { orientation, viewportHeight: 140, transition: 'fade', transitionDuration: 1000 })
+            const slide = carousel.getSlideElement(0)
+            const control = document.createElement('div')
+            const names = ['transition', 'transition-property', 'transition-duration', 'transition-delay',
+              'transition-timing-function', 'transition-behavior', 'background-color']
+            const read = style => names.map(name => [style.getPropertyValue(name), style.getPropertyPriority(name)])
+            const declarations = profile === 'full' ? 'transition: color 200ms linear 70ms !important'
+              : profile === 'variable' ? '--host-transition: color 250ms; transition: var(--host-transition) !important'
+                : profile === 'empty' ? '' : profile === 'mixed'
+                  ? 'transition-property: color; transition-duration: 200ms !important; transition-delay: 80ms; transition-timing-function: linear'
+                  : 'transition-duration: 200ms !important; transition-delay: 70ms'
+            slide.style.cssText += ';' + declarations + '; background-color: red'
+            control.style.cssText = declarations + '; background-color: red'
+            window.fadeTransitionStyle = { carousel, host, slide, control, read }
+            carousel.next()
+            return slide.style.getPropertyValue('transition')
+          }, { entry, orientation, profile })
+          try {
+            expect(start, orientation + ' ' + profile).toBe('none')
+            await page.clock.runFor(64)
+            if (profile === 'updated') await page.evaluate(() => {
+              const { slide, control } = window.fadeTransitionStyle
+              for (const element of [slide, control]) {
+                element.style.setProperty('transition-delay', '90ms', 'important')
+                element.style.setProperty('background-color', 'blue')
+              }
+            })
+            if (completion === 'normal') await page.clock.runFor(1200)
+            else if (completion === 'cancel') await page.evaluate(() => fadeTransitionStyle.carousel.update({ gap: 8 }))
+            else await page.evaluate(() => fadeTransitionStyle.carousel.destroy())
+            const result = await page.evaluate(() => {
+              const { slide, control, read } = fadeTransitionStyle
+              return { actual: read(slide.style), expected: read(control.style) }
+            })
+            expect(result.actual, [orientation, completion, profile].join(' ')).toEqual(result.expected)
+          } finally {
+            await page.evaluate(() => {
+              fadeTransitionStyle.carousel.destroy()
+              fadeTransitionStyle.host.remove()
+            })
+          }
+        }
+      }
+    }
+  })
+}
