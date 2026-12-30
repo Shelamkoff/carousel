@@ -13,6 +13,9 @@ export function createKeyboard(options = {}) {
   let target = null
   let ownerDocument = null
   let previousTabindex = null
+  let pathRoot = null
+  const localPaths = new WeakMap()
+  const rememberPath = event => localPaths.set(event, event.composedPath())
 
   const scope = options.scope ?? 'container'
   if (scope !== 'container' && scope !== 'document') {
@@ -30,12 +33,15 @@ export function createKeyboard(options = {}) {
         // Let nested widgets and browser/application shortcuts own their keys.
         if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229) return
         const root = context.getRoot()
-        let path = e.composedPath?.() ?? []
+        let path = localPaths.get(e) ?? e.composedPath?.() ?? []
         if (scope === 'document') {
           const tree = root?.getRootNode?.()
           const focused = tree?.activeElement ?? ownerDocument.activeElement
           if (focused && focused !== ownerDocument.body && root) {
-            if (!root.contains(focused)) return
+            // Slotted light-DOM controls are rendered inside the carousel,
+            // but are not DOM descendants of its shadow-tree root.
+            const boundary = path.indexOf(root)
+            if (!root.contains(focused) && !(boundary >= 0 && path.slice(0, boundary).includes(focused))) return
             // A closed ancestor can hide the entire carousel from the
             // document's event path, including any nested open shadow roots.
             if (tree?.host && !path.includes(root)) {
@@ -83,12 +89,21 @@ export function createKeyboard(options = {}) {
         }
       } else {
         target = ownerDocument
+        const root = context.getRoot()
+        if (root?.getRootNode?.().host) {
+          // Read the path while the closed tree is still visible. The
+          // document listener retains final say after normal propagation.
+          pathRoot = root
+          pathRoot.addEventListener('keydown', rememberPath, true)
+        }
       }
 
       target?.addEventListener('keydown', handler)
     },
 
     destroy() {
+      pathRoot?.removeEventListener('keydown', rememberPath, true)
+      pathRoot = null
       if (target && handler) {
         target.removeEventListener('keydown', handler)
       }
