@@ -715,6 +715,8 @@ export function createProgressPlugin() {
 
 The frozen context exposes owned event subscriptions, navigation and collection commands, read-only state and resolved options, live DOM getters, position methods for gesture/effect plugins, `getRenderState()` and `refreshLayout()`. `getPlugin(name)` returns an already installed optional plugin or `undefined`. Context subscriptions are removed automatically. The plugin must still release its own DOM, global listeners, observers, timers, animation frames, object URLs, and third-party instances in `destroy()`.
 
+`renderSlide(index)` returns `true` when the current request has live content, including an already rendered slide. It returns `false` if rendering cannot complete. A request from a revoked plugin context returns `false` without materializing content.
+
 Use `getNavigationGeometry()` for physical positions, `getNavigationTarget(1 | -1, fromIndex?)` for a resolved next or previous destination, and `getPageTargets(anchorIndex?)` for pagination. They use the core's bounds and loop rules and support variable geometry. `goToAfterDrag(index, fromIndex)` completes a gesture using the logical index captured at pointer down.
 
 `getStep()` returns the nominal slide step in pixels. `getLoopEngine()` returns the loop adapter or `null` in finite mode.

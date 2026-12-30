@@ -742,3 +742,23 @@ test('thumbnail teardown retires its own layout marker before a replacement inst
     carousel.destroy()
   }
 })
+
+test('retired plugin render requests return false while current context returns booleans', async t => {
+  const { carousel } = mount(t)
+  let context
+  const plugin = { name: 'render-result', install(value) { context = value } }
+  carousel.use(plugin)
+  assert.equal(context.renderSlide(0), true)
+  assert.equal(context.renderSlide(-1), false)
+  const retired = context
+  const queued = Promise.resolve().then(() => retired.renderSlide(0))
+  carousel.unuse(plugin.name)
+  carousel.use(plugin)
+  assert.equal(await queued, false)
+  assert.equal(retired.renderSlide(0), false)
+  assert.equal(retired.startContinuousScroll(30), null)
+  assert.equal(retired.next(), undefined)
+  assert.equal(context.renderSlide(0), true)
+  carousel.destroy()
+  assert.equal(context.renderSlide(0), false)
+})

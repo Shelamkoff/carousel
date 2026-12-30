@@ -129,6 +129,7 @@ export interface PluginContext {
   getSlideElements(): HTMLElement[]
   getVisualElements(): HTMLElement[]
   getSlideElement(index: number): HTMLElement | null
+  /** True for live content; false for incomplete renders or calls from a retired scope. */
   renderSlide(index: number): boolean
   refreshLayout(): void
 }
