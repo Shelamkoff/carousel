@@ -515,25 +515,25 @@ test('custom sliders and spinbuttons keep value navigation keys even on nested t
   } finally { keyboard.destroy() }
 })
 
-test('swipe cancels a mouse drag when pointermove reveals a missed primary release', () => {
-  for (const buttons of [0, 2]) {
+test('swipe cancels a mouse or pen drag when pointermove reveals a missed primary release', () => {
+  for (const pointerType of ['mouse', 'pen']) for (const buttons of [0, 2]) {
     const { context, pointer, state } = fixture()
     const swipe = createSwipe({ mouse: true })
-    const mouse = { pointerType: 'mouse', buttons: 1 }
+    const primary = { pointerType, buttons: 1 }
     swipe.install(context)
     try {
-      pointer('pointerdown', 80, 200, mouse)
-      if (buttons) pointer('pointermove', 80, 180, { ...mouse, buttons: 3 })
+      pointer('pointerdown', 80, 200, primary)
+      if (buttons) pointer('pointermove', 80, 180, { ...primary, buttons: 3 })
       const before = state.moves.length
-      const hover = pointer('pointermove', 80, 80, { ...mouse, buttons })
+      const hover = pointer('pointermove', 80, 80, { ...primary, buttons })
       assert.equal(hover.defaultPrevented, false)
       assert.equal(state.moves.length, before)
       assert.deepEqual(state.snaps, [0])
-      pointer('pointerup', 80, 80, { ...mouse, buttons: 0 })
+      pointer('pointerup', 80, 80, { ...primary, buttons: 0 })
       assert.deepEqual(state.navigations, [])
-      pointer('pointerdown', 80, 200, mouse)
-      pointer('pointermove', 80, 70, mouse)
-      pointer('pointerup', 80, 70, { ...mouse, buttons: 0 })
+      pointer('pointerdown', 80, 200, primary)
+      pointer('pointermove', 80, 70, primary)
+      pointer('pointerup', 80, 70, { ...primary, buttons: 0 })
       assert.equal(state.navigations.length, 1)
     } finally { swipe.destroy() }
   }

@@ -308,3 +308,84 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
     })
   }
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const mode of ['swipe', 'autoplay', 'autoscroll']) {
+    test('native pen tip release ends ' + mode + ' ownership during a barrel chord (' + entry + ')', async ({ page }) => {
+      await page.goto('/tests/browser/lifecycle.html')
+      await expect(page.locator('body')).toHaveAttribute('data-status', 'pass')
+      const box = await page.evaluate(async ({ entry, mode }) => {
+        const { Carousel, createSwipe, createAutoplay, createAutoScroll } = await import(entry)
+        const host = document.createElement('div')
+        host.style.cssText = 'position:fixed;left:60px;top:50px;width:320px'
+        document.body.append(host)
+        const options = { pauseOnInteraction: false, pauseOnHover: false, pauseOnFocus: false }
+        const player = mode === 'autoplay' ? createAutoplay({ ...options, interval: 10000 })
+          : mode === 'autoscroll' ? createAutoScroll({ ...options, speed: 40 }) : null
+        const carousel = new Carousel(host, Array.from({ length: 5 }, (_, i) => ({
+          content: '<div style="height:180px;background:#d8e6ff">Card ' + i + '</div>',
+        })), { loop: true, startIndex: 1, transitionDuration: 0,
+          plugins: [player ?? createSwipe()] })
+        const viewport = host.querySelector('.carousel__viewport')
+        viewport.addEventListener('contextmenu', event => event.preventDefault())
+        const events = []
+        for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+          viewport.addEventListener(type, event => {
+            if (event.pointerType === 'pen') events.push([event.type, event.buttons, event.isTrusted])
+          })
+        }
+        window.__penCarousel = { carousel, player, host, events }
+        const rect = viewport.getBoundingClientRect()
+        return { x: rect.left + rect.width * .7, y: rect.top + rect.height / 2,
+          position: carousel.getRenderState().position }
+      }, { entry, mode })
+      if (mode !== 'swipe') await page.waitForFunction(() => window.__penCarousel.player.getState().running)
+      const session = await page.context().newCDPSession(page)
+      const send = (type, dx, button, buttons) => session.send('Input.dispatchMouseEvent', {
+        type, x: box.x + dx, y: box.y, button, buttons, pointerType: 'pen', force: buttons & 1 ? .6 : 0,
+      })
+      const read = () => page.evaluate(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const { carousel, player, events } = window.__penCarousel
+        const state = carousel.getRenderState()
+        return { index: carousel.getIndex(), phase: state.phase, position: state.position,
+          playback: player?.getState(), events }
+      })
+      try {
+        await send('mousePressed', 0, 'left', 1)
+        await send('mouseMoved', -30, 'none', 1)
+        await send('mousePressed', -30, 'right', 3)
+        await send('mouseMoved', -40, 'none', 3)
+        const contact = await read()
+        if (mode === 'swipe') {
+          expect(contact.phase).toBe('drag')
+          expect(contact.position).toBeCloseTo(box.position + 40, 2)
+        } else expect(contact.playback).toMatchObject({ active: true, paused: true, running: false })
+
+        await send('mouseReleased', -40, 'left', 2)
+        await send('mouseMoved', -80, 'none', 2)
+        const released = await read()
+        expect(released.events.some(([type, buttons, trusted]) => type === 'pointermove' && buttons === 2 && trusted)).toBe(true)
+        if (mode === 'swipe') {
+          expect(released.phase).toBe('idle')
+          expect(released.position).toBeCloseTo(box.position, 2)
+          expect(released.index).toBe(1)
+        } else expect(released.playback).toMatchObject({ active: true, paused: false, running: true })
+
+        await send('mouseReleased', -80, 'right', 0)
+        if (mode === 'swipe') {
+          await send('mousePressed', -80, 'left', 1)
+          await send('mouseMoved', -140, 'none', 1)
+          await send('mouseReleased', -140, 'left', 0)
+          expect((await read()).index).toBe(2)
+        }
+      } finally {
+        await session.detach()
+        await page.evaluate(() => {
+          const { carousel, host } = window.__penCarousel
+          carousel.destroy(); host.remove()
+        })
+      }
+    })
+  }
+}
