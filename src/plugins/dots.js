@@ -71,6 +71,8 @@ export function createDots(options = {}) {
     const previousContainer = container
     focus.edit(() => previousContainer.replaceChildren())
     if (ctx !== owner || container !== previousContainer) return
+    const redirected = focus.retiredRedirectIndex(dotEls)
+    const restoreTarget = redirected >= 0 ? dotTargets[redirected] : previousTarget
     dotEls = []
 
     const targets = getTargets()
@@ -97,7 +99,7 @@ export function createDots(options = {}) {
 
     updateActive()
     if (ctx === owner && focus.index >= 0) {
-      const current = dotTargets.indexOf(previousTarget)
+      const current = dotTargets.indexOf(restoreTarget)
       focus.restore(dotEls[current >= 0 ? current : getActivePage()])
     }
   }

@@ -67,6 +67,8 @@ export function createThumbnails(options = {}) {
     const previousContainer = container
     focus.edit(() => previousContainer.replaceChildren())
     if (ctx !== owner || container !== previousContainer) return
+    const redirected = focus.retiredRedirectIndex(thumbEls)
+    const restoreIndex = redirected >= 0 ? redirected : focus.index
     thumbEls = []
     thumbImages = []
     thumbSources = []
@@ -90,7 +92,7 @@ export function createThumbnails(options = {}) {
 
     updateActive()
     if (ctx === owner && focus.index >= 0) {
-      focus.restore(thumbEls[focus.index] ?? thumbEls[ctx.getIndex()])
+      focus.restore(thumbEls[restoreIndex] ?? thumbEls[ctx.getIndex()])
     }
   }
 

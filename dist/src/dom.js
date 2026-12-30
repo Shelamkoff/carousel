@@ -114,8 +114,8 @@ export function createHeldPointers() {
   }
 }
 
-/** Restore focus to a regenerated navigation control only if removing its
- * predecessor actually dropped focus, rather than a host callback moving it. */
+/** Restore focus only when a navigation rebuild retires the focused control,
+ * preserving tracked redirects without overriding focus the host moved elsewhere. */
 export function captureNavigationFocus(container, controls) {
   const document = container.ownerDocument ?? globalThis.document
   const root = container.getRootNode?.() ?? document
@@ -155,6 +155,14 @@ export function captureNavigationFocus(container, controls) {
       } finally {
         for (const tree of roots) tree?.removeEventListener?.('focusin', rememberFocus, true)
       }
+    },
+    retiredRedirectIndex(controls) {
+      // A host can focus another navigation button from a blur callback.
+      // If the enclosing DOM edit also retires that tracked button, restore
+      // its destination instead of the predecessor's. External focus still
+      // belongs to the host and is never mapped to a navigation button.
+      return owned && redirectedElement?.isConnected === false
+        ? controls.indexOf(redirectedElement) : -1
     },
     restore(replacement) {
       if (!owned || !replacement || document?.hasFocus?.() === false) return

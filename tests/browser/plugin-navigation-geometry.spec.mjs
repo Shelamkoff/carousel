@@ -408,3 +408,89 @@ test('navigation focus capture is scoped to the focused rebuild and always relea
     }
   }
 })
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const kind of ['dots', 'thumbs']) {
+    for (const scope of ['light', 'open', 'closed', 'iframe']) {
+      test(`navigation rebuild retains the host redirected destination: ${entry} ${kind} ${scope}`, async ({ page }) => {
+        for (const action of ['none', 'sibling', 'set', 'move', 'outside']) {
+          await page.evaluate(async ({ entry, kind, scope, action }) => {
+            const { Carousel, createDots, createThumbnails } = await import(entry)
+            const wrapper = document.createElement(scope === 'iframe' ? 'iframe' : 'div')
+            document.body.append(wrapper)
+            const tree = scope === 'iframe' ? wrapper.contentDocument.body
+              : scope === 'light' ? wrapper : wrapper.attachShadow({ mode: scope })
+            const doc = tree.ownerDocument
+            const host = doc.createElement('div')
+            host.style.width = '400px'
+            const outside = doc.createElement('button')
+            outside.textContent = 'Other control'
+            tree.append(host, outside)
+            const slides = window.slidesFor([200, 200, 200])
+            const carousel = new Carousel(host, slides, {
+              transitionDuration: 0, plugins: [kind === 'dots' ? createDots() : createThumbnails()],
+            })
+            const selector = kind === 'dots' ? '.carousel__dot' : '.carousel__thumb'
+            const buttons = () => [...host.querySelectorAll(selector)]
+            const original = buttons()[1]
+            let blur = 0, trustedTab = false, trustedClick = false, redirected = false
+            let destination, destinationLabel
+            original.addEventListener('focus', event => { trustedTab = event.isTrusted }, { once: true })
+            original.addEventListener('blur', () => {
+              blur++
+              if (action === 'none') return
+              if (action === 'set') carousel.setSlides([...slides, ...window.slidesFor([200, 200]).map((slide, i) => ({ ...slide, id: 'new-' + i }))])
+              else if (action === 'move') carousel.moveSlide(2, 0)
+              destination = action === 'outside' ? outside : buttons().at(-1)
+              destinationLabel = destination.getAttribute('aria-label')
+              destination.focus()
+              redirected = destination.matches(':focus')
+            }, { once: true })
+            buttons()[0].focus()
+            window.navigationRedirectFixture = {
+              update() {
+                if (!original.matches(':focus')) throw new Error('fixture did not Tab to the original button')
+                carousel.update({ gap: 13 })
+                const active = buttons().find(button => button.matches(':focus'))
+                const targetIndex = action === 'none' ? 1 : action === 'outside' ? -1 : buttons().length - 1
+                const target = targetIndex < 0 ? outside : buttons()[targetIndex]
+                target.addEventListener('click', event => { trustedClick = event.isTrusted }, { once: true })
+                return { blur, trustedTab, redirected, destinationLabel,
+                  activeLabel: active?.getAttribute('aria-label') ?? null,
+                  expectedLabel: target.getAttribute('aria-label'),
+                  targetFocused: target.matches(':focus'), originalRetired: !original.isConnected,
+                  destinationRetired: destination ? !destination.isConnected : null,
+                  count: buttons().length, slideCount: carousel.getSlideCount(), index: carousel.getIndex() }
+              },
+              afterClick() { return { trustedClick, index: carousel.getIndex() } },
+              destroy() { carousel.destroy(); wrapper.remove() },
+            }
+          }, { entry, kind, scope, action })
+          try {
+            await page.keyboard.press('Tab')
+            const result = await page.evaluate(() => window.navigationRedirectFixture.update())
+            const expectedIndex = action === 'move' ? 1 : 0
+            expect(result, action).toMatchObject({
+              blur: 1, trustedTab: true, redirected: action !== 'none',
+              originalRetired: true, targetFocused: true,
+              count: action === 'set' ? 5 : 3, slideCount: action === 'set' ? 5 : 3,
+              index: expectedIndex,
+            })
+            expect(result.activeLabel, action).toBe(result.expectedLabel)
+            if (action !== 'none' && action !== 'outside') {
+              expect(result.destinationRetired, action).toBe(true)
+              expect(result.destinationLabel, action).toBe(result.expectedLabel)
+            }
+            if (action === 'outside') expect(result.destinationRetired, action).toBe(false)
+            await page.keyboard.press('Enter')
+            expect(await page.evaluate(() => window.navigationRedirectFixture.afterClick()), action).toEqual({
+              trustedClick: true, index: action === 'none' ? 1 : action === 'outside' ? expectedIndex : result.slideCount - 1,
+            })
+          } finally {
+            await page.evaluate(() => window.navigationRedirectFixture.destroy())
+          }
+        }
+      })
+    }
+  }
+}
