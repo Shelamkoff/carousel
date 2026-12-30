@@ -13,7 +13,7 @@ Adds accessible previous/next buttons and updates edge visibility after slide an
 | `hideOnIdle` | `false` | Slide the previous arrow out to the left and the next arrow out to the right when the slide viewport is not hovered. |
 | `prevHTML`, `nextHTML` | Built-in SVG | Custom button content as trusted HTML. |
 
-All options are type-checked. `prevHTML` and `nextHTML` are trusted developer markup; sanitize untrusted content before passing it.
+All options are type-checked. Each plugin captures its options when created, retaining the same configuration on later installations. `prevHTML` and `nextHTML` are trusted developer markup; sanitize untrusted content before passing it.
 
 ## Reveal arrows on hover
 

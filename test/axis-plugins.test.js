@@ -728,3 +728,55 @@ test('document keyboard does not give page-body overflow a carousel-local scroll
     assert.deepEqual(state.navigations, ['next'])
   } finally { keyboard.destroy() }
 })
+
+test('arrows own their captured custom markup across independent installations', () => {
+  const options = { prevHTML: '<span>First previous</span>', hideOnEdge: false }
+  const first = createArrows(options)
+  Object.assign(options, { prevHTML: '', nextHTML: '<span>Second next</span>', hideOnEdge: true })
+  const second = createArrows(options)
+  const a = fixture(), b = fixture()
+  first.install(a.context)
+  second.install(b.context)
+  const read = ({ viewport }) => viewport.children.map(button => ({
+    html: button.innerHTML,
+    icon: button.classList.contains('carousel__arrow--default-icon'),
+    display: button.style.display,
+  }))
+  const expectedFirst = [
+    { html: '<span>First previous</span>', icon: false, display: '' },
+    { html: undefined, icon: true, display: '' },
+  ]
+  try {
+    assert.deepEqual(read(a), expectedFirst)
+    assert.deepEqual(read(b), [
+      { html: '', icon: false, display: 'none' },
+      { html: '<span>Second next</span>', icon: false, display: '' },
+    ])
+    first.destroy()
+    assert.equal(a.viewport.children.length, 0)
+    first.install(a.context)
+    assert.deepEqual(read(a), expectedFirst)
+  } finally { first.destroy(); second.destroy() }
+})
+
+test('arrows read optional markup accessors once and reject initially invalid markup', () => {
+  const reads = { prevHTML: 0, nextHTML: 0 }
+  const arrows = createArrows(Object.create({
+    get prevHTML() { if (++reads.prevHTML > 1) throw new Error('ordinary repeated markup read'); return '<span>Previous</span>' },
+    get nextHTML() { if (++reads.nextHTML > 1) throw new Error('ordinary repeated markup read'); return undefined },
+  }))
+  const { context, viewport } = fixture()
+  try {
+    arrows.install(context)
+    assert.equal(viewport.children[0].innerHTML, '<span>Previous</span>')
+    assert.equal(viewport.children[1].classList.contains('carousel__arrow--default-icon'), true)
+    arrows.destroy()
+    arrows.install(context)
+    assert.deepEqual(reads, { prevHTML: 1, nextHTML: 1 })
+  } finally { arrows.destroy() }
+  for (const field of ['prevHTML', 'nextHTML']) {
+    let count = 0
+    assert.throws(() => createArrows({ get [field]() { return ++count === 1 ? null : '<span>Later</span>' } }), TypeError)
+    assert.equal(count, 1)
+  }
+})

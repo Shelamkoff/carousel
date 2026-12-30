@@ -43,8 +43,10 @@ export function createArrows(options = {}) {
   const hideOnIdle = options.hideOnIdle ?? false
   if (typeof hideOnEdge !== 'boolean') throw new TypeError('Carousel arrows hideOnEdge must be a boolean')
   if (typeof hideOnIdle !== 'boolean') throw new TypeError('Carousel arrows hideOnIdle must be a boolean')
-  if (options.prevHTML !== undefined && typeof options.prevHTML !== 'string') throw new TypeError('Carousel arrows prevHTML must be a string')
-  if (options.nextHTML !== undefined && typeof options.nextHTML !== 'string') throw new TypeError('Carousel arrows nextHTML must be a string')
+  const prevHTML = options.prevHTML
+  if (prevHTML !== undefined && typeof prevHTML !== 'string') throw new TypeError('Carousel arrows prevHTML must be a string')
+  const nextHTML = options.nextHTML
+  if (nextHTML !== undefined && typeof nextHTML !== 'string') throw new TypeError('Carousel arrows nextHTML must be a string')
 
   function updateVisibility() {
     if (!ctx || !prevBtn || !nextBtn) return
@@ -71,18 +73,18 @@ export function createArrows(options = {}) {
 
       prevBtn = document.createElement('button')
       prevBtn.className = 'carousel__arrow carousel__arrow--prev'
-      if (options.prevHTML === undefined) prevBtn.className += ' carousel__arrow--default-icon'
+      if (prevHTML === undefined) prevBtn.className += ' carousel__arrow--default-icon'
       prevBtn.type = 'button'
       prevBtn.setAttribute('aria-label', 'Previous slide')
-      setArrowContent(prevBtn, 'prev', options.prevHTML)
+      setArrowContent(prevBtn, 'prev', prevHTML)
       prevBtn.addEventListener('click', () => context.prev())
 
       nextBtn = document.createElement('button')
       nextBtn.className = 'carousel__arrow carousel__arrow--next'
-      if (options.nextHTML === undefined) nextBtn.className += ' carousel__arrow--default-icon'
+      if (nextHTML === undefined) nextBtn.className += ' carousel__arrow--default-icon'
       nextBtn.type = 'button'
       nextBtn.setAttribute('aria-label', 'Next slide')
-      setArrowContent(nextBtn, 'next', options.nextHTML)
+      setArrowContent(nextBtn, 'next', nextHTML)
       nextBtn.addEventListener('click', () => context.next())
 
       viewport.appendChild(prevBtn)
