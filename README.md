@@ -371,7 +371,7 @@ const surfaceFade = {
 carousel.update({ transition: surfaceFade })
 ```
 
-`createSurfaces(context)` receives a frozen context with `container`, `from`, `to`, `fromIndex`, `toIndex`, `direction`, `orientation` and `viewportSize`. Each call owns fresh surfaces and a fresh renderer. Work inside these supplied surfaces; the core keeps the live slides attached and temporarily hides their track. Surface transitions share duration, cancellation, errors, cleanup and reduced-motion behavior with cover transitions.
+`createSurfaces(context)` receives a frozen context with `container`, `from`, `to`, `fromIndex`, `toIndex`, `direction`, `orientation` and `viewportSize`. Each call owns fresh surfaces and a fresh renderer. Work inside these supplied surfaces; the core keeps the live slides attached and temporarily hides their track. A pointer-enabled viewport also prevents native hits on the hidden original slides, even when their descendants explicitly enable pointer events. The live keyboard focus and author styles are retained, and viewport gestures and carousel controls remain available. Surface transitions share duration, cancellation, errors, cleanup and reduced-motion behavior with cover transitions.
 
 `commitAt` is a finite value in `0…1`, defaulting to `1`. The core renders that exact boundary and commits the logical destination there; there is no required opaque midpoint. Both factories accept optional `name` and `commitAt`; page turn also accepts a positive finite `perspective` in pixels, defaulting to `1200`.
 

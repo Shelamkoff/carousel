@@ -16,6 +16,7 @@ export class SurfaceTransition {
   #definition
   #input
   #overlay
+  #hitShield = null
   #instance = null
   #initialized = false
   #destroyed = false
@@ -75,6 +76,24 @@ export class SurfaceTransition {
     // Keep native focus and media alive. visibility:hidden would blur inputs;
     // opacity masks pixels while the ledger preserves newer application writes.
     if (input.trackElement) {
+      // A descendant can explicitly override the inherited pointer-events
+      // rule on the hidden track, including inside a shadow tree. Keep the
+      // inert snapshots and live focus unchanged; a separate transparent
+      // hit surface intercepts pointer input over the hidden originals.
+      // It inherits the viewport's own pointer policy and sits below the
+      // carousel controls, so normal viewport gestures remain available.
+      const viewport = this.#viewport
+      const shield = viewport.ownerDocument.createElement('div')
+      this.#hitShield = shield
+      shield.className = 'carousel__surface-hit-shield'
+      shield.setAttribute('aria-hidden', 'true')
+      Object.assign(shield.style, {
+        position: 'absolute', inset: '0', pointerEvents: 'inherit',
+        background: 'transparent', zIndex: '1',
+      })
+      try { viewport.appendChild(shield) }
+      finally { if (!current()) shield.remove() }
+      if (!current()) return
       this.#styles.set(input.trackElement, 'opacity', '0')
       this.#styles.set(input.trackElement, 'pointer-events', 'none')
     }
@@ -113,15 +132,20 @@ export class SurfaceTransition {
     this.#destroyed = true
     const instance = this.#instance
     const overlay = this.#overlay
+    const shield = this.#hitShield
     this.#instance = null
     this.#overlay = null
+    this.#hitShield = null
     this.#viewport = null
     this.#input = null
     try {
       if (typeof instance?.destroy === 'function') synchronous(instance.destroy(), 'surface transition destroy()')
     } finally {
       try { overlay?.remove() }
-      finally { this.#styles.clear() }
+      finally {
+        try { shield?.remove() }
+        finally { this.#styles.clear() }
+      }
     }
   }
 }
