@@ -466,3 +466,26 @@ for (const deviceScaleFactor of [1, 4]) {
     } finally { await page.close() }
   })
 }
+
+test('four measured third-width cards have only two finite destinations', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { Carousel, createDots } = await import('/src/index.js')
+    const host = document.createElement('div')
+    host.style.width = '320px'
+    document.body.append(host)
+    const carousel = new Carousel(host, ['one', 'two', 'three', 'four'].map(content => ({ content })), {
+      slidesPerView: 3, slidesPerScroll: 1, transitionDuration: 0, plugins: [createDots()],
+      geometry: { name: 'thirds', measure({ viewportSize, slides }) {
+        const size = viewportSize / 3
+        return { slides: slides.map(({ index }) => ({ offset: index * size, size })) }
+      } },
+    })
+    try {
+      carousel.next()
+      carousel.next()
+      return { lastIndex: carousel.getNavigationGeometry().lastIndex, dots: host.querySelectorAll('.carousel__dot').length,
+        last: carousel.getIndex() }
+    } finally { carousel.destroy(); host.remove() }
+  })
+  expect(result).toEqual({ lastIndex: 1, dots: 2, last: 1 })
+})

@@ -117,10 +117,19 @@ function measureCustom(context, definition) {
   if ((context.count === 0 || (context.count > 1 && degenerate)) && loopLength !== 0) {
     throw new RangeError('NavigationGeometry: empty or repeated-zero geometry requires a zero loopLength')
   }
-  const maxPosition = nonnegative(result.maxPosition === undefined ? Math.min(lastSnap, Math.max(0, maxExtent - context.viewportSize)) : result.maxPosition, 'maxPosition')
+  const declaredMax = result.maxPosition
+  let maxPosition = nonnegative(declaredMax === undefined ? Math.min(lastSnap, Math.max(0, maxExtent - context.viewportSize)) : declaredMax, 'maxPosition')
   if (maxPosition > lastSnap) throw new RangeError('NavigationGeometry: maxPosition must not exceed the last snap point')
-  return { slides, snapPoints, loopLength, maxPosition,
-    lastIndex: Math.min(Math.max(0, context.count - 1), lowerBound(snapPoints, maxPosition)) }
+  let lastIndex = Math.min(Math.max(0, context.count - 1), lowerBound(snapPoints, maxPosition))
+  // Computing the extent and subtracting the viewport can round just past a
+  // snap. Ignore only arithmetic noise at that coordinate scale, never an
+  // explicit bound or a distinct subpixel remainder.
+  if (declaredMax === undefined && lastIndex > 0 && snapPoints[lastIndex] !== maxPosition
+      && maxPosition - snapPoints[lastIndex - 1] <= Math.min(.001, 2 * Number.EPSILON * maxExtent)) {
+    lastIndex--
+    maxPosition = snapPoints[lastIndex]
+  }
+  return { slides, snapPoints, loopLength, maxPosition, lastIndex }
 }
 
 /**
@@ -152,7 +161,7 @@ export class NavigationGeometry {
     const { slides, snapPoints, loopLength, maxPosition, lastIndex } = measurement
     this.#wrapSpans = Object.freeze(slides.map((slide, index) => custom ? Math.max(slide.size,
       (slides[index + 1]?.offset ?? loopLength + (slides[0]?.offset ?? 0)) - slide.offset) : step))
-    const endStep = custom && lastIndex > 0 ? snapPoints[lastIndex] - snapPoints[lastIndex - 1] : step
+    const endStep = lastIndex > 0 ? Math.min(snapPoints[lastIndex], maxPosition) - snapPoints[lastIndex - 1] : 0
     this.#endpointTolerance = Math.min(.001, endStep * 1e-6)
     Object.assign(this, {
       count, step, slideSize, uniform: !custom, viewportSize,
@@ -186,7 +195,7 @@ export class NavigationGeometry {
       return normalized - this.snapPoints[after - 1] < this.snapPoints[after] - normalized ? after - 1 : after
     }
     const lastTarget = this.indexToPosition(this.lastIndex)
-    if (position >= lastTarget - this.#endpointTolerance) return this.lastIndex
+    if (lastTarget - position <= this.#endpointTolerance) return this.lastIndex
     if (this.uniform) return Math.max(0, Math.min(this.lastIndex, Math.round(position / this.step)))
     const after = lowerBound(this.snapPoints, position)
     if (after === 0) return 0

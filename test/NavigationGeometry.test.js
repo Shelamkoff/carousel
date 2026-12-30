@@ -281,3 +281,33 @@ test('long custom spacing does not hide a visible occurrence across the loop bou
     }
   }
 })
+
+test('a genuinely clipped final page does not consume its preceding snap', () => {
+  const size = 320 / 3
+  const slides = Array.from({ length: 4 }, (_, index) => ({ offset: index * size, size }))
+  const options = { viewportSize: 320 }
+  const exactFit = custom({ slides }, options)
+  assert.equal(exactFit.lastIndex, 1)
+  assert.equal(exactFit.maxPosition, size)
+  for (const model of [
+    custom({ slides, maxPosition: size + .00001 }, options),
+    custom({ slides: slides.map((slide, i) => i === 3 ? { ...slide, size: size + .00001 } : slide) }, options),
+  ]) {
+    assert.equal(model.lastIndex, 2)
+    assert.equal(model.positionToIndex(size), 1)
+    assert.equal(model.positionToIndex(model.maxPosition), 2)
+  }
+})
+
+test('measured equal cards have the same finite page count as their uniform layout', () => {
+  for (const viewportSize of [250, 320, 375, 768]) {
+    for (const visible of [3, 5, 6, 7]) {
+      for (const count of [7, 10, 12, 15]) {
+        const size = viewportSize / visible
+        const slides = Array.from({ length: count }, (_, i) => ({ offset: i * size, size }))
+        const model = custom({ slides }, { viewportSize, slidesPerView: visible })
+        assert.equal(model.lastIndex, count - visible, `${count} cards, ${visible} visible at ${viewportSize}px`)
+      }
+    }
+  }
+})
