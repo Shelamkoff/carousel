@@ -219,3 +219,58 @@ test('surface playback retains focused native controls and original media nodes'
   await page.clock.runFor(250)
   expect(await state(page)).toMatchObject({ originals: true, opacity: '', pointerEvents: '' })
 })
+
+for (const bundle of ['src', 'dist/src']) test(`surface factories preserve public accessor snapshots through native navigation (${bundle})`, async ({ page }) => {
+  for (const kind of ['crossfade', 'page-turn']) {
+    for (const accessor of [false, true]) {
+      await page.evaluate(async ({ bundle, kind, accessor }) => {
+        const { Carousel, createSurfaceCrossfade, createSurfacePageTurn } = await import(`/${bundle}/index.js`)
+        const host = document.querySelector('#surface-host')
+        const first = { name: 'captured', commitAt: .2, perspective: 600 }
+        const second = { name: 'later', commitAt: .8, perspective: 1800 }
+        const reads = { name: 0, commitAt: 0, perspective: 0 }
+        const options = accessor ? {} : first
+        if (accessor) for (const key of Object.keys(reads)) {
+          Object.defineProperty(options, key, { get() { return (++reads[key] === 1 ? first : second)[key] } })
+        }
+        const create = kind === 'crossfade' ? createSurfaceCrossfade : createSurfacePageTurn
+        const definition = create(options)
+        const carousel = new Carousel(host, [{ content: 'First' }, { content: 'Second' }], {
+          transition: definition, transitionDuration: 400,
+        })
+        const events = []
+        carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+        carousel.on('slide:change', ({ index }) => events.push(['change', index]))
+        carousel.on('transition:error', ({ error }) => events.push(['error', error.message]))
+        window.surfaceTest = { carousel, host, reads, definition, events }
+        carousel.next()
+      }, { bundle, kind, accessor })
+      try {
+        await page.clock.runFor(190)
+        const middle = await page.evaluate(() => {
+          const { carousel, host, reads, definition } = window.surfaceTest
+          const layer = host.querySelector('.carousel__transition')
+          return {
+            reads, name: definition.name, commitAt: definition.commitAt, index: carousel.getIndex(),
+            phase: carousel.getRenderState().phase, layerName: layer?.dataset.transition,
+            perspective: layer?.style.perspective,
+          }
+        })
+        expect(middle).toEqual({
+          reads: { name: +accessor, commitAt: +accessor, perspective: +(accessor && kind === 'page-turn') },
+          name: 'captured', commitAt: .2, index: 1, phase: 'animation',
+          layerName: 'captured', perspective: kind === 'page-turn' ? '600px' : '',
+        })
+        await page.clock.runFor(250)
+        const end = await page.evaluate(() => {
+          const { carousel, host, events } = window.surfaceTest
+          return { index: carousel.getIndex(), phase: carousel.getRenderState().phase, events,
+            overlays: host.querySelectorAll('.carousel__transition,.carousel__surface-hit-shield').length }
+        })
+        expect(end).toEqual({ index: 1, phase: 'idle', events: [['end', 1], ['change', 1]], overlays: 0 })
+      } finally {
+        await page.evaluate(() => { window.surfaceTest.carousel.destroy(); delete window.surfaceTest })
+      }
+    }
+  }
+})
