@@ -17,6 +17,7 @@ export function createThumbnails(options = {}) {
   let thumbEls = []
   let thumbImages = []
   let thumbSources = []
+  let thumbTargets = []
 
   const width = options.width ?? 60
   const height = options.height ?? 40
@@ -64,16 +65,24 @@ export function createThumbnails(options = {}) {
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
     const focus = captureNavigationFocus(container, thumbEls)
+    const previousTarget = thumbTargets[focus.index]
     const previousContainer = container
     focus.edit(() => previousContainer.replaceChildren())
     if (ctx !== owner || container !== previousContainer) return
     const redirected = focus.retiredRedirectIndex(thumbEls)
     const restoreIndex = redirected >= 0 ? redirected : focus.index
+    const restoreTarget = redirected >= 0 ? thumbTargets[redirected] : previousTarget
     thumbEls = []
     thumbImages = []
     thumbSources = []
 
     const slides = ctx.getSlides()
+    // Thumbnail destinations correspond to original slide occurrences, not
+    // their previous numeric index. The core retains these wrapper elements
+    // across keyed/object reconciliation, including duplicate data objects.
+    const slideElements = ctx.getSlideElements?.()
+    thumbTargets = slides.map((_, index) => slideElements?.[index] ?? ctx.getSlideElement?.(index))
+
     for (let i = 0; i < slides.length; i++) {
       const thumb = document.createElement('button')
       thumb.className = 'carousel__thumb'
@@ -92,7 +101,11 @@ export function createThumbnails(options = {}) {
 
     updateActive()
     if (ctx === owner && focus.index >= 0) {
-      focus.restore(thumbEls[restoreIndex] ?? thumbEls[ctx.getIndex()])
+      // If the focused occurrence was removed, use the surviving selected
+      // destination. Legacy contexts without original wrappers keep their
+      // existing numeric fallback.
+      const retained = restoreTarget ? thumbTargets.indexOf(restoreTarget) : restoreIndex
+      focus.restore(thumbEls[retained] ?? thumbEls[ctx.getIndex()])
     }
   }
 
@@ -141,6 +154,7 @@ export function createThumbnails(options = {}) {
       thumbEls = []
       thumbImages = []
       thumbSources = []
+      thumbTargets = []
       ctx = null
     },
   }

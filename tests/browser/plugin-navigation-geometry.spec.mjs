@@ -494,3 +494,56 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
     }
   }
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test('thumbnail focus follows retained slide identity through collection edits (' + entry + ')', async ({ page }) => {
+    for (const action of ['move', 'set', 'insert', 'remove', 'resize', 'duplicate']) {
+      const expected = await page.evaluate(async ({ entry, action }) => {
+        const { Carousel, createThumbnails } = await import(entry)
+        const host = document.createElement('div')
+        host.style.width = '500px'
+        document.body.append(host)
+        const anonymous = { content: '<div>Repeated card</div>' }
+        const data = action === 'duplicate'
+          ? [{ id: 'a', content: 'A' }, anonymous, anonymous, { id: 'd', content: 'D' }]
+          : ['a','b','c','d'].map(id => ({ id, content: id.toUpperCase() }))
+        const carousel = new Carousel(host, data, { transitionDuration: 0, plugins: [createThumbnails()] })
+        const buttons = () => [...host.querySelectorAll('.carousel__thumb')]
+        const focusedIndex = action === 'duplicate' ? 2 : 1
+        const destination = carousel.getSlideElement(focusedIndex)
+        const originalButton = buttons()[focusedIndex]
+        const selected = carousel.getSlideElement(0)
+        buttons()[focusedIndex - 1].focus()
+        window.thumbIdentityFixture = {
+          mutate() {
+            if (!originalButton.matches(':focus')) throw new Error('native Tab did not focus the intended thumbnail')
+            if (action === 'move') carousel.moveSlide(1, 3)
+            else if (action === 'set') carousel.setSlides(['a','d','c','b'].map(id =>
+              ({ id, content: 'Updated ' + id })))
+            else if (action === 'insert') carousel.addSlide({ id: 'new', content: 'New' }, 0)
+            else if (action === 'remove') carousel.removeSlide(1)
+            else if (action === 'resize') carousel.update({ gap: 12 })
+            else carousel.moveSlide(2, 0)
+            const index = carousel.getSlideElements().indexOf(destination)
+            const wanted = index >= 0 ? index : carousel.getIndex()
+            const active = buttons().indexOf(document.activeElement)
+            return { wanted, active, originalRetired: !originalButton.isConnected,
+              selectedRetained: carousel.getSlideElement(carousel.getIndex()) === selected }
+          },
+          afterClick(wanted) { return carousel.getIndex() === wanted },
+          destroy() { carousel.destroy(); host.remove() },
+        }
+        return action
+      }, { entry, action })
+      try {
+        await page.keyboard.press('Tab')
+        const result = await page.evaluate(() => window.thumbIdentityFixture.mutate())
+        expect(result.originalRetired, expected).toBe(true)
+        expect(result.selectedRetained, expected).toBe(true)
+        expect(result.active, expected).toBe(result.wanted)
+        await page.keyboard.press('Enter')
+        expect(await page.evaluate(wanted => window.thumbIdentityFixture.afterClick(wanted), result.wanted), expected).toBe(true)
+      } finally { await page.evaluate(() => window.thumbIdentityFixture.destroy()) }
+    }
+  })
+}
