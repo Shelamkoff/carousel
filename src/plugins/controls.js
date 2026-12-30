@@ -13,14 +13,26 @@ const ICONS = {
   pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
 }
 
-function resolveOptions(input, previous = {}) {
+const OPTION_FIELDS = ['playPause', 'progress', 'counter', 'position', 'formatCounter']
+
+function readOptions(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new TypeError('Carousel controls options must be an object')
   }
-  if (input.labels !== undefined && (!input.labels || typeof input.labels !== 'object' || Array.isArray(input.labels))) {
+  const labels = input.labels
+  if (labels !== undefined && (!labels || typeof labels !== 'object' || Array.isArray(labels))) {
     throw new TypeError('Carousel controls labels must be an object')
   }
-  const merged = { ...previous, ...input }
+  // Snapshot caller-owned values, including label entries, before merging
+  // with the current settings. A getter may itself update the controls.
+  const values = Object.fromEntries(Object.keys(input)
+    .filter(name => OPTION_FIELDS.includes(name))
+    .map(name => [name, input[name]]))
+  return { values, labels: Object.entries(labels ?? {}) }
+}
+
+function resolveOptions({ values, labels }, previous = {}) {
+  const merged = { ...previous, ...values }
   const settings = {
     playPause: merged.playPause ?? true,
     progress: merged.progress ?? 'circle',
@@ -29,7 +41,7 @@ function resolveOptions(input, previous = {}) {
     labels: { ...DEFAULT_LABELS, ...previous.labels },
     formatCounter: merged.formatCounter,
   }
-  for (const [name, value] of Object.entries(input.labels ?? {})) {
+  for (const [name, value] of labels) {
     if (value !== undefined) settings.labels[name] = value
   }
   if (typeof settings.playPause !== 'boolean' || typeof settings.counter !== 'boolean') {
@@ -59,7 +71,7 @@ function resolveOptions(input, previous = {}) {
  * @returns {import('./controls').ControlsPlugin}
  */
 export function createControls(options = {}) {
-  let settings = resolveOptions(options)
+  let settings = resolveOptions(readOptions(options))
   let ctx = null
   let unsubs = []
   let container = null
@@ -276,7 +288,8 @@ export function createControls(options = {}) {
     },
 
     update(nextOptions) {
-      const next = resolveOptions(nextOptions, settings)
+      const input = readOptions(nextOptions)
+      const next = resolveOptions(input, settings)
       ++revision
       settings = next
       configure()

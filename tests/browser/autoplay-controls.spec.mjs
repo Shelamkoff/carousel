@@ -388,3 +388,83 @@ for (const treeMode of ['light', 'open', 'closed']) for (const fallback of [fals
     expect(await inspect()).toMatchObject({ focused: false, outside: true, index: 1, same: true })
   })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const loop of [false, true]) {
+    for (const orientation of ['horizontal', 'vertical']) {
+      test(`controls option snapshots keep nested partial updates: ${entry} loop=${loop} ${orientation}`, async ({ page }) => {
+        const result = await page.evaluate(async ({ entry, loop, orientation }) => {
+          const { Carousel, createControls } = await import(entry)
+          const host = document.querySelector('#controls-host')
+          const controls = createControls({ labels: { counter: 'Initial' } })
+          const slides = ['A', 'B', 'C'].map(content => ({ content }))
+          const carousel = new Carousel(host, slides, {
+            loop, orientation, viewportHeight: 180, transitionDuration: 0, plugins: [controls],
+          })
+          window.controlsFixture = { carousel, controls, host }
+          const counter = host.querySelector('.carousel__counter')
+          const group = host.querySelector('.carousel__controls')
+          const snapshot = () => ({
+            hidden: counter.hidden,
+            groupHidden: group.hidden,
+            label: counter.getAttribute('aria-label'),
+            text: counter.textContent,
+            overlay: group.parentElement === host.querySelector('.carousel__viewport'),
+          })
+
+          controls.update({ counter: false, labels: { counter: 'Nested' } })
+          controls.update({ position: 'overlay', formatCounter: (i, n) => `${i} of ${n}` })
+          const plain = snapshot()
+
+          controls.update({ counter: true, position: 'below', labels: { counter: 'Initial' }, formatCounter: undefined })
+          let nested, reads = 0
+          controls.update({
+            get position() {
+              reads++
+              controls.update({ counter: false, labels: { counter: 'Nested' } })
+              nested = snapshot()
+              return 'overlay'
+            },
+            formatCounter: (i, n) => `${i} of ${n}`,
+          })
+          const reentrant = snapshot()
+
+          let labelReads = 0
+          controls.update({
+            get labels() { return ++labelReads === 1 ? { counter: 'Snapshot' } : undefined },
+          })
+          const labels = snapshot()
+
+          let entryReads = 0
+          controls.update({
+            labels: {
+              get controls() {
+                entryReads++
+                controls.update({ labels: { counter: 'Latest' }, position: 'below' })
+                return 'Group'
+              },
+            },
+            counter: undefined,
+            formatCounter: undefined,
+          })
+          const labelEntry = snapshot()
+          const groupLabel = group.getAttribute('aria-label')
+          controls.update({ counter: null, labels: { counter: undefined } })
+          const afterReset = snapshot()
+          return { plain, nested, reentrant, labels, labelEntry, groupLabel, afterReset, reads, labelReads, entryReads }
+        }, { entry, loop, orientation })
+        const expected = { hidden: true, groupHidden: true, label: 'Nested 1 / 3', text: '1 of 3', overlay: true }
+        expect(result.plain).toEqual(expected)
+        expect(result.nested).toEqual({ ...expected, text: '1 / 3', overlay: false })
+        expect(result.reentrant).toEqual(expected)
+        expect(result.labels).toEqual({ ...expected, label: 'Snapshot 1 / 3' })
+        expect(result.labelEntry).toEqual({
+          hidden: false, groupHidden: false, label: 'Latest 1 / 3', text: '1 / 3', overlay: false,
+        })
+        expect(result.afterReset).toEqual(result.labelEntry)
+        expect(result.groupLabel).toBe('Group')
+        expect([result.reads, result.labelReads, result.entryReads]).toEqual([1, 1, 1])
+      })
+    }
+  }
+}

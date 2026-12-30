@@ -671,3 +671,80 @@ test('counter does not overwrite the latest presentation after formatter changes
   assert.equal(counter.textContent, '1/5')
   assert.equal(counter.getAttribute('aria-label'), 'Slide 1 / 5')
 })
+
+test('controls snapshot partial options before merging the current presentation', t => {
+  const env = environment(t)
+  const controls = env.install(createControls({ labels: { counter: 'Initial' } }))
+  const counter = env.byClass('carousel__counter')
+  const group = env.byClass('carousel__controls')
+  let reads = 0
+  controls.update({
+    get position() {
+      reads++
+      controls.update({ counter: false, labels: { counter: 'Nested' } })
+      return 'overlay'
+    },
+    formatCounter: (current, total) => `${current} of ${total}`,
+  })
+  assert.equal(reads, 1)
+  assert.ok(group.parentNode === env.viewport)
+  assert.equal(counter.hidden, true)
+  assert.equal(counter.getAttribute('aria-label'), 'Nested 1 / 3')
+  assert.equal(counter.textContent, '1 of 3')
+})
+
+test('controls read a valid labels accessor once on creation and update', t => {
+  const env = environment(t)
+  let constructorReads = 0
+  const controls = env.install(createControls({
+    get labels() {
+      return ++constructorReads === 1 ? { counter: 'Initial' } : undefined
+    },
+    counter: false,
+  }))
+  const counter = env.byClass('carousel__counter')
+  assert.equal(constructorReads, 1)
+  assert.equal(counter.getAttribute('aria-label'), 'Initial 1 / 3')
+  let labelReads = 0
+  controls.update({
+    get labels() {
+      return ++labelReads === 1 ? { counter: 'Snapshot' } : undefined
+    },
+  })
+  assert.equal(labelReads, 1)
+  assert.equal(counter.getAttribute('aria-label'), 'Snapshot 1 / 3')
+  assert.equal(counter.hidden, true)
+})
+
+test('controls label snapshots preserve newer omitted labels and explicit option resets', t => {
+  const env = environment(t)
+  const controls = env.install(createControls({ counter: false, formatCounter: () => 'Custom' }))
+  const counter = env.byClass('carousel__counter')
+  const group = env.byClass('carousel__controls')
+  let reads = 0
+  controls.update({
+    labels: {
+      get controls() {
+        reads++
+        controls.update({ labels: { counter: 'Nested' }, position: 'overlay' })
+        return 'Group'
+      },
+    },
+    counter: undefined,
+    formatCounter: undefined,
+  })
+  assert.equal(reads, 1)
+  assert.ok(group.parentNode === env.viewport)
+  assert.equal(group.getAttribute('aria-label'), 'Group')
+  assert.equal(counter.hidden, false)
+  assert.equal(counter.textContent, '1 / 3')
+  assert.equal(counter.getAttribute('aria-label'), 'Nested 1 / 3')
+  controls.update({ counter: null, labels: { counter: undefined } })
+  assert.equal(counter.hidden, false)
+  assert.equal(counter.getAttribute('aria-label'), 'Nested 1 / 3')
+  assert.throws(() => controls.update({ labels: null }), /labels/)
+  assert.throws(() => controls.update({ labels: { unknown: 42 } }), /labels/)
+  const failure = new Error('Host read failed')
+  assert.throws(() => controls.update({ get labels() { throw failure } }), error => error === failure)
+  assert.equal(counter.getAttribute('aria-label'), 'Nested 1 / 3')
+})
