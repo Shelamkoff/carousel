@@ -586,3 +586,62 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
     })
   }
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const scope of ['main', 'iframe']) {
+    test(`an idle effect follows live reduced-motion preferences (${entry}, ${scope})`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      await page.evaluate(async ({ entry, scope }) => {
+        const { Carousel, createFocusEffect } = await import(entry)
+        const frame = scope === 'iframe' ? document.body.appendChild(document.createElement('iframe')) : null
+        const doc = frame?.contentDocument ?? document
+        const host = doc.body.appendChild(doc.createElement('main'))
+        host.style.width = '200px'
+        if (frame) {
+          const style = doc.createElement('link')
+          style.rel = 'stylesheet'; style.href = '/styles/carousel.css'
+          const loaded = new Promise((resolve, reject) => {
+            style.addEventListener('load', resolve, { once: true })
+            style.addEventListener('error', reject, { once: true })
+          })
+          doc.head.append(style); await loaded
+        }
+        const carousel = new Carousel(host, [0, 1, 2].map(i => ({
+          content: `<article style="height:80px">Card ${i}</article>`,
+        })), { transitionDuration: 0, plugins: [createFocusEffect({ scale: .8, opacity: .5, offset: 16 })] })
+        const previous = carousel.getRenderState(), card = carousel.getSlideElement(1).firstElementChild
+        let renders = 0, navigation = 0
+        carousel.on('render', () => renders++)
+        carousel.on('slide:change', () => navigation++)
+        window.preferenceFixture = {
+          carousel, frame, host, read() {
+            const state = carousel.getRenderState()
+            return { media: doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches,
+              reduced: state?.reducedMotion, prior: previous.reducedMotion, scale: card.style.scale,
+              translate: card.style.translate === '0px' ? '0px 0px' : card.style.translate,
+              opacity: card.style.opacity, index: carousel.getIndex(), phase: state?.phase,
+              position: state?.position, renders, navigation }
+          },
+        }
+      }, { entry, scope })
+      try {
+        expect(await page.evaluate(() => preferenceFixture.read())).toMatchObject({
+          media: false, reduced: false, prior: false, scale: '0.8', translate: '0px 16px', opacity: '0.5',
+          index: 0, phase: 'idle', position: 0, renders: 0, navigation: 0,
+        })
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await expect.poll(() => page.evaluate(() => preferenceFixture.read())).toMatchObject({
+          media: true, reduced: true, prior: false, scale: '1', translate: '0px 0px', opacity: '0.5',
+          index: 0, phase: 'idle', position: 0, renders: 1, navigation: 0,
+        })
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await expect.poll(() => page.evaluate(() => preferenceFixture.read())).toMatchObject({
+          media: false, reduced: false, prior: false, scale: '0.8', translate: '0px 16px', opacity: '0.5',
+          index: 0, phase: 'idle', position: 0, renders: 2, navigation: 0,
+        })
+      } finally { await page.evaluate(() => {
+        preferenceFixture.carousel.destroy(); preferenceFixture.host.remove(); preferenceFixture.frame?.remove()
+      }) }
+    })
+  }
+}

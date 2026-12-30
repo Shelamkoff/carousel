@@ -405,6 +405,15 @@ test('auto scroll responds to legacy reduced motion changes until uninstall', t 
   assert.equal(scroll.getState().reducedMotion, true)
   assert.equal(scroll.getState().running, false)
   carousel.unuse(scroll.name)
+  // The core now owns one independent preference subscription for render
+  // snapshots. Uninstall still releases the playback controller's listener.
+  assert.equal(listeners.size, 1)
+  query.matches = false
+  for (const listener of listeners) listener(query)
+  assert.equal(carousel.getRenderState().reducedMotion, false)
+  assert.equal(scroll.getState().running, false)
+  assert.equal(scroll.getState().available, false)
+  carousel.destroy()
   assert.equal(listeners.size, 0)
 })
 

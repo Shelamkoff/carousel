@@ -8,7 +8,7 @@ import { FadeTransition } from './transitions/FadeTransition.js'
 import { TrackRenderer } from './TrackRenderer.js'
 import { LoopEngine } from './LoopEngine.js'
 import { BreakpointManager } from './BreakpointManager.js'
-import { isHTMLElement } from './dom.js'
+import { isHTMLElement, listenMediaQuery } from './dom.js'
 import { synchronous } from './synchronous.js'
 import { getNavigationTarget, getPageTargets } from './navigation.js'
 import { getLayoutSizing } from './layouts.js'
@@ -66,6 +66,7 @@ export class Carousel {
   // Keep the focused logical slide selected; #position remains the only coordinate.
   #withinSlideFocusIndex = null
   #renderState = null
+  #removeMotionPreference = null
   #renderSerial = 0
   #resetSerial = 0
   #activeReset = null
@@ -113,6 +114,7 @@ export class Carousel {
       // During initial build consumers cannot subscribe yet, so the renderer
       // reports eager render failures to console. Later failures use events.
       this.#buildDOM()
+      this.#observeMotionPreference()
       this.#trackRenderer.onRenderError((index, error, details) => {
         this.#events.emit('slide:error', { index, error, ...details })
       })
@@ -348,6 +350,15 @@ export class Carousel {
     return raw === 'auto' ? Math.max(1, Math.floor(this.#resolvedOptions.slidesPerView ?? 1)) : raw
   }
 
+  #observeMotionPreference() {
+    const view = this.#container?.ownerDocument?.defaultView ?? window
+    const preference = view.matchMedia?.('(prefers-reduced-motion: reduce)')
+    if (!preference?.addEventListener && !preference?.addListener) return
+    // A preference change needs a current render snapshot even while idle.
+    // Reuse the same position, phase and geometry; no navigation or layout.
+    this.#removeMotionPreference = listenMediaQuery(preference, () => this.#emitRenderSnapshot())
+  }
+
   /** Respect reduced-motion preferences without changing configured durations. */
   #duration() {
     const view = this.#container?.ownerDocument?.defaultView ?? window
@@ -411,6 +422,11 @@ export class Carousel {
       : phase === 'animation' ? this.#transitionDirection : 0
     this.#lastRenderPosition = this.#position
     this.#renderPhase = phase
+    this.#emitRenderSnapshot()
+  }
+
+  #emitRenderSnapshot() {
+    if (this.#destroyed) return
     this.#renderState = null
     this.#renderSerial++
     if (this.#events.has('render')) {
@@ -1510,6 +1526,8 @@ export class Carousel {
   destroy() {
     if (this.#destroyed) return
     this.#destroyed = true
+    try { this.#removeMotionPreference?.() } catch { /* continue teardown */ }
+    this.#removeMotionPreference = null
     this.#idleNotification = null
     this.#pendingSelection = null
     this.#focusRequest = null

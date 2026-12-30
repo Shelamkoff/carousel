@@ -3351,3 +3351,46 @@ test('unmeasured finite custom geometry retains a logical start until physical b
     assert.equal(hidden.carousel.getIndex(), 0)
   } finally { hidden.carousel.destroy() }
 })
+
+test('idle motion preference changes publish a fresh frame without navigation', async () => {
+  const { createFocusEffect } = await import('../src/index.js')
+  const original = window.matchMedia
+  const listeners = new Set()
+  const preference = {
+    matches: false,
+    addEventListener(name, listener) { if (name === 'change') listeners.add(listener) },
+    removeEventListener(name, listener) { if (name === 'change') listeners.delete(listener) },
+    set(matches) { this.matches = matches; for (const listener of [...listeners]) listener({ matches }) },
+  }
+  window.matchMedia = query => query.includes('prefers-reduced-motion') ? preference : original(query)
+  const { carousel, track } = mount(300, 3, { transitionDuration: 0 })
+  const cards = track.children.map(slide => slide.appendChild(new Element('article')))
+  const effect = createFocusEffect({ scale: .8, opacity: .5, offset: 16 })
+  const frames = [], changes = []
+  try {
+    carousel.use(effect)
+    const previous = carousel.getRenderState()
+    carousel.on('render', frame => frames.push(frame))
+    carousel.on('slide:change', event => changes.push(event))
+    assert.equal(cards[1].style.scale, '0.8')
+    assert.equal(previous.reducedMotion, false)
+    preference.set(true)
+    assert.equal(carousel.getRenderState().reducedMotion, true)
+    assert.equal(previous.reducedMotion, false)
+    assert.equal(frames.length, 1)
+    assert.equal(frames[0], carousel.getRenderState())
+    assert.equal(frames[0].position, previous.position)
+    assert.equal(frames[0].phase, 'idle')
+    assert.equal(cards[1].style.scale, '1')
+    assert.equal(cards[1].style.translate, '0 0px')
+    preference.set(false)
+    assert.equal(carousel.getRenderState().reducedMotion, false)
+    assert.equal(cards[1].style.scale, '0.8')
+    assert.equal(frames.length, 2)
+    assert.deepEqual(changes, [])
+    carousel.destroy()
+    assert.equal(listeners.size, 0)
+    preference.set(true)
+    assert.equal(frames.length, 2)
+  } finally { carousel.destroy(); window.matchMedia = original }
+})
