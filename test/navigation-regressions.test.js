@@ -3286,3 +3286,30 @@ test('fade owns inherited pointer targeting only during transparent endpoint fra
     assert.deepEqual(pointer(), ['', 'auto'])
   } finally { carousel.destroy() }
 })
+
+test('built-in focus effect skips a nested carousel direct child without losing owned effects', async () => {
+  const { createFocusEffect } = await import('../src/index.js')
+  const { carousel, track } = mount(300, 3, { transitionDuration: 0 })
+  const cards = track.children.map(slide => slide.appendChild(new Element('article')))
+  cards[0].style.setProperty('opacity', '0.25')
+  const nested = new Carousel(carousel.getSlideElement(0), [{ content: 'nested A' }, { content: 'nested B' }], {
+    transitionDuration: 0,
+  })
+  const nestedRoot = carousel.getSlideElement(0).querySelector('.carousel')
+  const errors = []
+  const effect = createFocusEffect({ scale: .8, opacity: .5, offset: 16 })
+  carousel.on('effect:error', value => errors.push(value.error.message))
+  try {
+    carousel.use(effect)
+    assert.deepEqual(errors, [])
+    assert.equal(cards[0].style.scale, '1')
+    assert.equal(cards[1].style.scale, '0.8')
+    carousel.next()
+    assert.equal(cards[0].style.opacity, '0.5')
+    assert.equal(cards[1].style.opacity, '1')
+    assert.equal(nestedRoot.style.getPropertyValue('scale'), '')
+    carousel.unuse(effect.name)
+    assert.equal(cards[0].style.opacity, '0.25')
+    assert.equal(nested.getIndex(), 0)
+  } finally { nested.destroy(); carousel.destroy() }
+})

@@ -7,7 +7,7 @@ export interface FocusEffectOptions {
   opacity?: number
   /** Cross-axis displacement in CSS pixels. Default 0. */
   offset?: number
-  /** Targets within each slide. Defaults to direct children. */
+  /** Targets within each slide, excluding nested carousels. Defaults to direct children. */
   selector?: string
   /** Effect name, useful for composing multiple independently removable effects. */
   name?: string

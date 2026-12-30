@@ -526,3 +526,63 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
     for (const [actual, expected] of observations) expect(actual).toEqual(expected)
   })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const selector of [undefined, '.card']) {
+    test(`focus effect excludes nested carousel targets (${entry}, ${selector ?? 'direct children'})`, async ({ page }) => {
+      const result = await page.evaluate(async ({ entry, selector }) => {
+        const { Carousel, createFocusEffect, createSlideEffect } = await import(entry)
+        const host = document.body.appendChild(document.createElement('main'))
+        host.style.width = '500px'
+        const outer = new Carousel(host, [0, 1, 2].map(i => ({
+          content: `<article class="card outer-card" style="height:140px;opacity:.25">Outer ${i}</article>`,
+        })), { transitionDuration: 0 })
+        const nestedHost = selector
+          ? outer.getSlideElement(0).appendChild(document.createElement('section'))
+          : outer.getSlideElement(0)
+        const inner = new Carousel(nestedHost, [0, 1].map(i => ({
+          content: `<article class="card inner-card" style="height:50px;opacity:.33">Inner ${i}</article>`,
+        })), { transitionDuration: 0, plugins: [createFocusEffect({ name: 'inner', selector: '.card', scale: .7, opacity: .3 })] })
+        const errors = []
+        outer.on('effect:error', value => errors.push(value.name))
+        const cards = outer.getSlideElements().map(slide => slide.querySelector('.outer-card'))
+        const innerCards = inner.getSlideElements().map(slide => slide.querySelector('.inner-card'))
+        const innerRoot = nestedHost.querySelector('.carousel')
+        const read = elements => elements.map(element => [
+          element.style.scale, element.style.opacity,
+          element.style.translate === '0px' ? '0px 0px' : element.style.translate,
+        ])
+        const effect = createFocusEffect({ selector, name: 'outer', scale: .8, opacity: .5, offset: 16 })
+        try {
+          const priorInner = read(innerCards)
+          outer.use(effect)
+          const initial = read(cards)
+          outer.next()
+          const after = read(cards)
+          const stableInner = read(innerCards)
+          outer.unuse(effect.name)
+          const restored = read(cards)
+          const invalid = createSlideEffect({ name: 'outside-owner', create({ setStyle }) {
+            return { render() { setStyle(innerCards[0], 'opacity', '0.1') } }
+          } })
+          outer.use(invalid)
+          const strictGuard = errors.slice()
+          inner.next()
+          return {
+            initial, after, restored, priorInner, stableInner, strictGuard,
+            innerRoot: read([innerRoot])[0], innerActive: read(innerCards),
+            outerIndex: outer.getIndex(), innerIndex: inner.getIndex(),
+          }
+        } finally { inner.destroy(); outer.destroy(); host.remove() }
+      }, { entry, selector })
+      expect(result.initial).toEqual([['1', '1', '0px 0px'], ['0.8', '0.5', '0px 16px'], ['0.8', '0.5', '0px 16px']])
+      expect(result.after).toEqual([['0.8', '0.5', '0px 16px'], ['1', '1', '0px 0px'], ['0.8', '0.5', '0px 16px']])
+      expect(result.restored).toEqual(Array.from({ length: 3 }, () => ['', '0.25', '']))
+      expect(result.priorInner).toEqual(result.stableInner)
+      expect(result.innerRoot).toEqual(['', '', ''])
+      expect(result.strictGuard).toEqual(['outside-owner'])
+      expect(result.innerActive).toEqual([['0.7', '0.3', '0px 0px'], ['1', '1', '0px 0px']])
+      expect([result.outerIndex, result.innerIndex]).toEqual([1, 1])
+    })
+  }
+}
