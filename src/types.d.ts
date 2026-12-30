@@ -71,8 +71,8 @@ export interface CarouselScrollMotion {
 
 export interface PluginContext {
   // Events
-  on<Event extends CarouselEventName>(event: Event, handler: (...args: CarouselEventMap[Event]) => void): () => void
-  once<Event extends CarouselEventName>(event: Event, handler: (...args: CarouselEventMap[Event]) => void): () => void
+  on<Event extends CarouselEventName>(event: Event, handler: (this: undefined, ...args: CarouselEventMap[Event]) => void): () => void
+  once<Event extends CarouselEventName>(event: Event, handler: (this: undefined, ...args: CarouselEventMap[Event]) => void): () => void
   emit<Event extends CarouselEventName>(event: Event, ...args: CarouselEventMap[Event]): void
 
   // Navigation

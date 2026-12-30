@@ -633,6 +633,8 @@ Reordering and reconciliation retain the selected identity when possible. Removi
 
 ## Events
 
+Carousel and plugin-context `on()` / `once()` listeners are invoked without an owning receiver (strict functions receive `this === undefined`). Bind methods that depend on their instance and keep the bound function for `off()`, or use the returned unsubscribe function.
+
 | Event | Payload |
 | --- | --- |
 | `slides:change` | `{ type, previousCount, count, index, updated?, fields? }`; `type` is `'add'`, `'remove'`, `'update'`, `'move'`, `'set'` or `'refresh'`. Point updates include the affected indices and supplied `'content'`, `'lazy'`, `'meta'` or `'thumb'` fields. |

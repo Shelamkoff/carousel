@@ -672,3 +672,44 @@ for (const action of ['update', 'destroy']) {
     })
   }
 }
+
+test('core and owned event subscriptions dispatch detached callbacks and retain bound identity', t => {
+  const { carousel } = mount(t)
+  let context
+  carousel.use({ name: 'receiver-check', install(ctx) { context = ctx } })
+  const trace = [], boundCalls = []
+  const listener = name => function ({ slidesPerView }) { trace.push([name, this, slidesPerView]) }
+  const owner = {
+    receive({ slidesPerView }) { boundCalls.push([this, slidesPerView]) },
+  }
+  const bound = owner.receive.bind(owner)
+  const coreOn = listener('core:on'), pluginOn = listener('plugin:on')
+  const coreOff = carousel.on('resize', coreOn)
+  carousel.once('resize', listener('core:once'))
+  const pluginOff = context.on('resize', pluginOn)
+  context.once('resize', listener('plugin:once'))
+  carousel.on('resize', bound)
+  carousel.once('resize', bound)
+  context.on('resize', bound)
+  context.once('resize', bound)
+  carousel.off('resize', owner.receive)
+  context.emit('resize', { slidesPerView: 2 })
+  assert.deepEqual(trace, [
+    ['core:on', undefined, 2], ['core:once', undefined, 2],
+    ['plugin:on', undefined, 2], ['plugin:once', undefined, 2],
+  ])
+  assert.deepEqual(boundCalls, Array.from({ length: 4 }, () => [owner, 2]))
+  carousel.off('resize', bound)
+  carousel.off('resize', coreOn)
+  coreOff(); coreOff()
+  context.emit('resize', { slidesPerView: 3 })
+  assert.deepEqual(trace.at(-1), ['plugin:on', undefined, 3])
+  assert.equal(trace.length, 5)
+  assert.deepEqual(boundCalls.at(-1), [owner, 3])
+  assert.equal(boundCalls.length, 5)
+  pluginOff(); pluginOff()
+  carousel.unuse('receiver-check')
+  context.emit('resize', { slidesPerView: 4 })
+  assert.equal(trace.length, 5)
+  assert.equal(boundCalls.length, 5)
+})

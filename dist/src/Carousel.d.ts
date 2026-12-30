@@ -3,6 +3,7 @@ import type { CarouselNavigationGeometry } from './navigationTypes.js'
 import type { SlideData, SlidePatch, CarouselOptions, CarouselUpdateOptions, CarouselPlugin, CarouselEventMap } from './types.js'
 
 type Handler<Args extends unknown[]> = (...args: Args) => void
+type Listener<Args extends unknown[]> = (this: undefined, ...args: Args) => void
 
 export class Carousel {
   constructor(container: HTMLElement | string, slides: readonly SlideData[], options?: Partial<CarouselOptions>)
@@ -28,8 +29,8 @@ export class Carousel {
   addSlide(slide: SlideData, index?: number): void
   removeSlide(index: number): void
   update(options: Partial<CarouselUpdateOptions>): void
-  on<Event extends keyof CarouselEventMap>(event: Event, handler: Handler<CarouselEventMap[Event]>): () => void
+  on<Event extends keyof CarouselEventMap>(event: Event, handler: Listener<CarouselEventMap[Event]>): () => void
   off<Event extends keyof CarouselEventMap>(event: Event, handler: Handler<CarouselEventMap[Event]>): void
-  once<Event extends keyof CarouselEventMap>(event: Event, handler: Handler<CarouselEventMap[Event]>): () => void
+  once<Event extends keyof CarouselEventMap>(event: Event, handler: Listener<CarouselEventMap[Event]>): () => void
   destroy(): void
 }
