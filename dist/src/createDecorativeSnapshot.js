@@ -2,6 +2,30 @@ import { disableCopyControl } from './dom.js'
 import { capturePictureSelection } from './pictureSnapshot.js'
 
 let sequence = 0
+let namespace
+
+// Independent module copies can create snapshots before either host joins
+// its final DOM tree. Give each module an opaque, collision-resistant prefix
+// without writing to the document or any global registry.
+function snapshotNamespace() {
+  if (namespace !== undefined) return namespace
+  const words = new Uint32Array(4)
+  try {
+    if (!globalThis.crypto?.getRandomValues) throw new Error('random source unavailable')
+    globalThis.crypto.getRandomValues(words)
+  } catch {
+    // Partial DOM environments may not expose native random values.
+    for (let index = 0; index < words.length; index++) words[index] = Math.random() * 0x100000000
+  }
+  namespace = Array.from(words, word => word.toString(16).padStart(8, '0')).join('')
+  return namespace
+}
+
+function hasLocalId(tree, id) {
+  if (tree.getElementById) return !!tree.getElementById(id)
+  // A detached container can itself be the root of its element tree.
+  return tree.id === id || !!tree.querySelector?.(`#${id}`)
+}
 const html = 'http://www.w3.org/1999/xhtml'
 const references = new Set(['for', 'headers', 'list', 'aria-labelledby', 'aria-describedby',
   'aria-controls', 'aria-owns', 'aria-flowto', 'aria-activedescendant', 'aria-details', 'aria-errormessage'])
@@ -16,7 +40,8 @@ const media = new Set(['video', 'audio'])
  */
 export function createDecorativeSnapshot(source, current = () => true) {
   const document = source.ownerDocument ?? globalThis.document
-  const prefix = `carousel-copy-${++sequence}-`
+  const tree = source.getRootNode?.() ?? document
+  const prefix = `carousel-copy-${snapshotNamespace()}-${++sequence}-`
   const ids = new Map()
   const nodes = []
   const scrolling = []
@@ -76,7 +101,7 @@ export function createDecorativeSnapshot(source, current = () => true) {
     if (copy.id) {
       const previous = copy.id
       let id = `${prefix}${nodes.length}`
-      while (document.getElementById(id)) id += '-copy'
+      while (document.getElementById(id) || tree !== document && hasLocalId(tree, id)) id += '-copy'
       copy.id = id
       if (!ids.has(previous)) ids.set(previous, id)
     }
