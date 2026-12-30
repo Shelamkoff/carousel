@@ -228,8 +228,11 @@ export function createAutoScroll(options = {}) {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
         throw new TypeError('Carousel autoscroll update must be an object')
       }
-      const nextSpeed = patch.speed === undefined ? speed : patch.speed
-      const nextDirection = patch.direction === undefined ? direction : patch.direction
+      // Read structural fields once; a getter may apply another update.
+      // Merge omitted values into the configuration current after those reads.
+      const { speed: requestedSpeed, direction: requestedDirection } = patch
+      const nextSpeed = requestedSpeed === undefined ? speed : requestedSpeed
+      const nextDirection = requestedDirection === undefined ? direction : requestedDirection
       validateMotion(nextSpeed, nextDirection)
       if (speed === nextSpeed && direction === nextDirection) return
       ++revision

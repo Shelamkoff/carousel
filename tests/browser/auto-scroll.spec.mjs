@@ -22,7 +22,7 @@ test.afterEach(async ({ page }) => {
 
 async function mount(page, model = {}) {
   await page.evaluate(async model => {
-    const lib = await import('/src/index.js')
+    const lib = await import(model.entry ?? '/src/index.js')
     const scroll = lib.createAutoScroll({ speed: 80, pauseOnHover: false, pauseOnFocus: false, ...model.scroll })
     const events = []
     const probe = { name: 'probe', install(context) { window.motionContext = context } }
@@ -400,5 +400,59 @@ for (const orientation of ['horizontal', 'vertical']) {
         }
       }
     }
+  }
+}
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const loop of [false, true]) for (const orientation of ['horizontal', 'vertical']) {
+    test(`velocity accessors retain newer partial updates without snapping (${entry}, loop=${loop}, ${orientation})`, async ({ page }) => {
+      await mount(page, { entry, options: { loop, orientation, viewportHeight: 360 } })
+      await page.clock.runFor(600)
+      const before = await read(page)
+      const receipt = await page.evaluate(() => {
+        const { scroll, carousel } = window.fixture
+        const velocities = []
+        const off = carousel.on('autoscroll:state', state => velocities.push([state.speed, state.direction]))
+        let reads = 0
+        scroll.update(Object.create({
+          get direction() { reads++; scroll.update({ speed: 160 }); return 'backward' },
+        }))
+        off()
+        return { reads, velocities, state: scroll.getState(), position: carousel.getRenderState().position }
+      })
+      expect(receipt).toMatchObject({ reads: 1, position: before.position,
+        velocities: [[160, 'forward'], [160, 'backward']],
+        state: { speed: 160, direction: 'backward', running: true, active: true } })
+      await page.clock.runFor(200)
+      const after = await read(page)
+      expect(before.position - after.position).toBeGreaterThan(29)
+      expect(before.position - after.position).toBeLessThan(34)
+      expect(after).toMatchObject({ phase: 'scroll', renderDirection: -1 })
+
+      const stopped = await page.evaluate(() => {
+        const { scroll, carousel } = window.fixture
+        scroll.stop()
+        const position = carousel.getRenderState().position
+        let reads = 0
+        scroll.update({
+          get speed() {
+            if (++reads > 1) throw Error('speed read twice')
+            scroll.update({ direction: 'forward' })
+            return 120
+          },
+        })
+        return { reads, position, state: scroll.getState() }
+      })
+      expect(stopped).toMatchObject({ reads: 1, position: after.position,
+        state: { speed: 120, direction: 'forward', running: false, active: false } })
+      await page.clock.runFor(300)
+      expect((await read(page)).position).toBe(stopped.position)
+      await page.evaluate(() => window.fixture.scroll.start())
+      await page.clock.runFor(200)
+      const resumed = await read(page)
+      expect(resumed.position - stopped.position).toBeGreaterThan(21)
+      expect(resumed.position - stopped.position).toBeLessThan(26)
+      expect(resumed).toMatchObject({ speed: 120, direction: 'forward', running: true, phase: 'scroll', renderDirection: 1 })
+    })
   }
 }
