@@ -3313,3 +3313,41 @@ test('built-in focus effect skips a nested carousel direct child without losing 
     assert.equal(nested.getIndex(), 0)
   } finally { nested.destroy(); carousel.destroy() }
 })
+
+test('unmeasured finite custom geometry retains a logical start until physical bounds exist', () => {
+  const proportional = { name: 'proportional', measure({ viewportSize, count }) {
+    const size = viewportSize / 2
+    return { slides: Array.from({ length: count }, (_, index) => ({ offset: index * size, size })) }
+  } }
+  for (const loop of [false, true]) {
+    for (const startIndex of [3, 4]) {
+      const { host, carousel } = mount(0, 5, {
+        loop, geometry: proportional, slidesPerView: 2, startIndex, transitionDuration: 0,
+      })
+      try {
+        assert.equal(carousel.getNavigationGeometry().viewportSize, 0)
+        assert.equal(carousel.getNavigationGeometry().loopLength, 0)
+        assert.equal(carousel.getIndex(), startIndex)
+        host.width = 300
+        ResizeObserver.flush()
+        frame(16)
+        assert.equal(carousel.getIndex(), loop ? startIndex : Math.min(startIndex, 3))
+      } finally { carousel.destroy() }
+    }
+  }
+
+  const degenerate = { name: 'intentionally-zero', measure({ count }) {
+    return { slides: Array.from({ length: count }, () => ({ offset: 0, size: 0 })) }
+  } }
+  const visible = mount(300, 5, { geometry: degenerate, startIndex: 3 })
+  try { assert.equal(visible.carousel.getIndex(), 0) }
+  finally { visible.carousel.destroy() }
+  const hidden = mount(0, 5, { geometry: degenerate, startIndex: 3 })
+  try {
+    assert.equal(hidden.carousel.getIndex(), 3)
+    hidden.host.width = 300
+    ResizeObserver.flush()
+    frame(16)
+    assert.equal(hidden.carousel.getIndex(), 0)
+  } finally { hidden.carousel.destroy() }
+})

@@ -489,3 +489,75 @@ test('four measured third-width cards have only two finite destinations', async 
   })
   expect(result).toEqual({ lastIndex: 1, dots: 2, last: 1 })
 })
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const mode of ['hidden', 'detached']) {
+    test(`unmeasured physical geometry retains start selection until measurable (${entry}, ${mode})`, async ({ page }) => {
+      const results = await page.evaluate(async ({ entry, mode }) => {
+        const { Carousel } = await import(entry)
+        const results = []
+        for (const loop of [false, true]) {
+          for (const startIndex of [3, 4]) {
+            const host = document.createElement('div')
+            host.style.width = '400px'
+            if (mode === 'hidden') {
+              host.style.display = 'none'
+              document.body.append(host)
+            }
+            const carousel = new Carousel(host, Array.from({ length: 5 }, (_, id) => ({
+              id, content: `<article style="height:80px">Card ${id}</article>`,
+            })), {
+              loop, slidesPerView: 2, startIndex, transitionDuration: 0,
+              geometry: { name: 'proportional', measure({ viewportSize, count }) {
+                const size = viewportSize / 2
+                return { slides: Array.from({ length: count }, (_, index) => ({ offset: index * size, size })) }
+              } },
+            })
+            try {
+              const initial = { index: carousel.getIndex(), viewport: carousel.getNavigationGeometry().viewportSize,
+                cycle: carousel.getNavigationGeometry().loopLength }
+              const originals = carousel.getSlideElements()
+              if (mode === 'hidden') host.style.display = ''
+              else document.body.append(host)
+              for (let i = 0; i < 120 && carousel.getNavigationGeometry().viewportSize !== 400; i++) {
+                await new Promise(resolve => requestAnimationFrame(resolve))
+              }
+              results.push({ loop, startIndex, initial, measured: carousel.getNavigationGeometry().viewportSize,
+                index: carousel.getIndex(), selected: carousel.getSlide().id, last: carousel.getNavigationGeometry().lastIndex,
+                retained: originals.every((element, index) => element === carousel.getSlideElement(index)) })
+            } finally { carousel.destroy(); host.remove() }
+          }
+        }
+        // A measurable viewport may intentionally have zero slots and no
+        // physical destination beyond index zero. Do not retain a deferred
+        // hidden start when that geometry becomes measurable.
+        const host = document.createElement('div')
+        host.style.cssText = 'width:400px;display:none'
+        document.body.append(host)
+        const carousel = new Carousel(host, ['a', 'b', 'c'].map(content => ({ content })), {
+          startIndex: 2, geometry: { name: 'zero', measure({ count }) {
+            return { slides: Array.from({ length: count }, () => ({ offset: 0, size: 0 })) }
+          } },
+        })
+        try {
+          const initial = carousel.getIndex()
+          host.style.display = ''
+          for (let i = 0; i < 120 && carousel.getNavigationGeometry().viewportSize !== 400; i++) {
+            await new Promise(resolve => requestAnimationFrame(resolve))
+          }
+          results.push({ intentional: true, initial, measured: carousel.getNavigationGeometry().viewportSize,
+            index: carousel.getIndex(), last: carousel.getNavigationGeometry().lastIndex })
+        } finally { carousel.destroy(); host.remove() }
+        return results
+      }, { entry, mode })
+      const expected = []
+      for (const loop of [false, true]) for (const startIndex of [3, 4]) {
+        const index = loop ? startIndex : Math.min(startIndex, 3)
+        expected.push({ loop, startIndex, initial: { index: startIndex, viewport: 0, cycle: 0 },
+          measured: 400, index, selected: index, last: 3, retained: true })
+      }
+      expected.push({ intentional: true, initial: 2, measured: 400, index: 0, last: 0 })
+      expect(results).toEqual(expected)
+    })
+  }
+}

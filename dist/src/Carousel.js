@@ -55,6 +55,7 @@ export class Carousel {
   #installingPluginNames = new Set()
   #navigationEpoch = 0
   #selectedIndex = 0
+  #pendingCustomStart = false
   #notifying = false
   #rebuilding = false
   #pendingSelection = null
@@ -157,11 +158,14 @@ export class Carousel {
     this.#initLoop()
     const count = this.#slideManager.getSlideCount()
     const startIndex = opts.startIndex ?? 0
+    // A finite custom model may validly measure zero when its host is not
+    // visible yet. Its eventual physical lastIndex is not known at that time.
+    this.#pendingCustomStart = count > 0 && !this.#loop && this.#unmeasurableCustomGeometry()
     this.#selectedIndex = count === 0
       ? 0
       : this.#loop
         ? startIndex % count
-        : Math.min(startIndex, this.#maxIndex())
+        : Math.min(startIndex, this.#pendingCustomStart ? count - 1 : this.#maxIndex())
     this.#position = this.#geometry.indexToPosition(this.#selectedIndex, !!this.#loop)
     this.#render()
 
@@ -363,6 +367,11 @@ export class Carousel {
     }
   }
 
+  #unmeasurableCustomGeometry() {
+    return this.#geometry?.uniform === false && this.#geometry.viewportSize === 0
+      && this.#geometry.loopLength === 0
+  }
+
   /** @returns {number} */
   #step() { return this.#trackRenderer.slideSize + this.#trackRenderer.gap }
 
@@ -386,6 +395,13 @@ export class Carousel {
 
   #publishRenderState(phase = this.#animating ? 'animation' : this.#scrollMotion ? 'scroll' : 'idle') {
     if (this.#destroyed) return
+    // A pending constructor selection now has usable bounds. In particular,
+    // a measurable custom model may intentionally remain all-zero, where
+    // getIndex() would otherwise keep returning the old logical selection.
+    if (this.#pendingCustomStart && !this.#unmeasurableCustomGeometry()) {
+      this.#pendingCustomStart = false
+      if (!this.#loop) this.#selectedIndex = Math.min(this.#selectedIndex, this.#maxIndex())
+    }
     // Reconfiguration can clamp the selected slide to a new finite edge.
     // Publish that settled identity before callbacks cache the frame.
     if (phase === 'idle' || phase === 'scroll') this.#selectedIndex = this.getIndex()
