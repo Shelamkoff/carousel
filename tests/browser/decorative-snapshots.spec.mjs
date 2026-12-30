@@ -136,3 +136,78 @@ test('loop snapshots capture native state and SVG references without running cop
     wrapperReference: true, paint: true, silentMedia: true, mediaSources: 0, copiedHandler: false,
     form: [['field', 'Current value'], ['choice', 'A'], ['choice', 'C']] })
 })
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) for (const mode of ['surface', 'loop']) {
+  test(`decorative ${mode} snapshots restore both scroll axes immediately despite smooth CSS (${entry})`, async ({ page }) => {
+    const result = await page.evaluate(async ({ entry, mode }) => {
+      const { Carousel } = await import(entry)
+      const results = []
+      if (mode === 'loop') customElements.define('scroll-snapshot-card', class extends HTMLElement {
+        connectedCallback() {
+          // refresh() deliberately remounts the factory result. Establish the
+          // new live scroll state before the core captures it, instead of
+          // assuming that native scroll offsets survive disconnection.
+          if (!this.scrollOnConnect) return
+          const [outer, inner] = [this.querySelector('.outer-scroll'), this.querySelector('.inner-scroll')]
+          outer.scrollTo({ ...this.scrollOnConnect[0], behavior: 'instant' })
+          inner.scrollTo({ ...this.scrollOnConnect[1], behavior: 'instant' })
+        }
+      })
+      for (const behavior of ['smooth', 'auto']) for (const direction of ['ltr', 'rtl']) {
+        const host = document.body.appendChild(document.createElement('main'))
+        host.style.width = '500px'
+        const card = document.createElement(mode === 'loop' ? 'scroll-snapshot-card' : 'article')
+        card.innerHTML = `<div class="outer-scroll" dir="${direction}" style="width:180px;height:90px;overflow:auto;scroll-behavior:${behavior}">
+          <div style="width:980px;height:700px;padding-top:100px"><div class="inner-scroll" dir="${direction}" style="width:130px;height:60px;overflow:auto;scroll-behavior:${behavior}">
+            <div style="width:600px;height:500px;background:linear-gradient(red,blue)"></div></div></div></div>`
+        let surfaces
+        const transition = { kind: 'surfaces', name: 'scroll-probe', createSurfaces(context) {
+          surfaces = context; return { render() {} }
+        } }
+        const carousel = new Carousel(host, [{ id: 'card', content: () => card }, { id: 'next', content: 'next' }],
+          { loop: mode === 'loop', transition: mode === 'surface' ? transition : 'slide', transitionDuration: 10000 })
+        try {
+          const original = carousel.getSlideElement(0)
+          const outer = card.querySelector('.outer-scroll'), inner = card.querySelector('.inner-scroll')
+          const sign = direction === 'rtl' ? -1 : 1
+          const read = root => [root.querySelector('.outer-scroll'), root.querySelector('.inner-scroll')].map(node =>
+            ({ position: [node.scrollLeft, node.scrollTop], behavior: getComputedStyle(node).scrollBehavior }))
+          outer.scrollTo({ left: 250 * sign, top: 160, behavior: 'instant' })
+          inner.scrollTo({ left: 100 * sign, top: 80, behavior: 'instant' })
+          const before = read(original)
+          if (mode === 'surface') carousel.goTo(1)
+          else carousel.update({ slidesPerView: 2 })
+          const copy = mode === 'surface' ? surfaces.from : host.querySelector('[data-carousel-copy][data-index="0"]')
+          const immediate = read(copy)
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          const following = read(copy)
+          const source = read(original)
+          const owned = carousel.getSlideElement(0) === original && original.firstChild === card
+          results.push({ behavior, direction, before, immediate, following, source, inert: copy.inert, owned })
+          if (mode === 'loop') {
+            card.scrollOnConnect = [{ left: 150 * sign, top: 100 }, { left: 90 * sign, top: 70 }]
+            carousel.refresh(0)
+            const captured = read(original)
+            if (captured[0].position[0] !== 150 * sign || captured[1].position[1] !== 70) throw new Error('Refresh fixture did not establish new live scroll positions')
+            const refreshed = read(copy)
+            results.push({ behavior, direction, before: captured, immediate: refreshed,
+              following: refreshed, source: read(original), inert: copy.inert,
+              owned: carousel.getSlideElement(0) === original && original.firstChild === card })
+          }
+        } finally { carousel.destroy(); host.remove() }
+      }
+      return results
+    }, { entry, mode })
+    for (const sample of result) {
+      const label = JSON.stringify(sample)
+      expect(sample.before[0].position[0], label).not.toBe(0)
+      expect(sample.before[0].position[1], label).toBeGreaterThan(0)
+      expect(sample.before[1].position[0], label).not.toBe(0)
+      expect(sample.before[1].position[1], label).toBeGreaterThan(0)
+      expect(sample.immediate, label).toEqual(sample.before)
+      expect(sample.following, label).toEqual(sample.before)
+      expect(sample.source, label).toEqual(sample.before)
+      expect(sample.inert && sample.owned, label).toBe(true)
+    }
+  })
+}

@@ -3485,3 +3485,61 @@ test('expanded loop does not add an unbounded allocation for extraordinarily den
     assert.equal(carousel.getSlideElements().length, 4)
   } finally { carousel.destroy() }
 })
+
+
+test('decorative snapshots restore captured scroll coordinates in one immediate operation', () => {
+  const previous = Element.prototype.scrollTo
+  const scrolls = new Map()
+  Element.prototype.scrollTo = function ({ left, top, behavior }) {
+    scrolls.set(this, { left, top, behavior })
+    if (behavior === 'instant') { this.scrollLeft = left; this.scrollTop = top }
+  }
+  let captured
+  const { carousel, viewport, track } = mount(300, 2, {
+    transitionDuration: 100, transition: { kind: 'surfaces', name: 'scroll-probe', createSurfaces(context) {
+      captured = context; return { render() {} }
+    } },
+  })
+  viewport.ownerDocument = document
+  try {
+    const source = track.children[0]
+    const inner = source.appendChild(new Element('div'))
+    inner.className = 'scrollable'
+    source.scrollLeft = 10; source.scrollTop = 20
+    inner.scrollLeft = -125; inner.scrollTop = 90
+    carousel.next()
+    const copy = captured.from.querySelector('.scrollable')
+    assert.deepEqual(scrolls.get(captured.from), { left: 10, top: 20, behavior: 'instant' })
+    assert.deepEqual(scrolls.get(copy), { left: -125, top: 90, behavior: 'instant' })
+    assert.deepEqual([copy.scrollLeft, copy.scrollTop], [-125, 90])
+    assert.deepEqual([inner.scrollLeft, inner.scrollTop], [-125, 90])
+    assert.equal(captured.from.inert, true)
+  } finally {
+    carousel.destroy()
+    if (previous === undefined) delete Element.prototype.scrollTo
+    else Element.prototype.scrollTo = previous
+  }
+})
+
+
+test('decorative snapshot scroll restoration keeps the coordinate fallback in a partial DOM', () => {
+  let captured
+  const { carousel, viewport, track } = mount(300, 2, {
+    transitionDuration: 100, transition: { kind: 'surfaces', name: 'scroll-fallback', createSurfaces(context) {
+      captured = context; return { render() {} }
+    } },
+  })
+  viewport.ownerDocument = document
+  try {
+    const source = track.children[0]
+    const inner = source.appendChild(new Element('div'))
+    inner.className = 'scrollable'
+    source.scrollLeft = 10; source.scrollTop = 20
+    inner.scrollLeft = -125; inner.scrollTop = 90
+    carousel.next()
+    const copy = captured.from.querySelector('.scrollable')
+    assert.deepEqual([captured.from.scrollLeft, captured.from.scrollTop], [10, 20])
+    assert.deepEqual([copy.scrollLeft, copy.scrollTop], [-125, 90])
+    assert.deepEqual([inner.scrollLeft, inner.scrollTop], [-125, 90])
+  } finally { carousel.destroy() }
+})

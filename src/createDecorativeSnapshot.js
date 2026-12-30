@@ -118,8 +118,13 @@ export function createDecorativeSnapshot(source, current = () => true) {
     restoreScroll(root = element) {
       for (const [node, left, top] of scrolling) {
         const target = node === element ? root : node
-        target.scrollLeft = left
-        target.scrollTop = top
+        // A decorative snapshot is a captured frame, even when author CSS
+        // requests smooth scrolling. Restore both axes in one instant operation.
+        if (typeof target.scrollTo === 'function') target.scrollTo({ left, top, behavior: 'instant' })
+        else {
+          target.scrollLeft = left
+          target.scrollTop = top
+        }
       }
     },
   }
