@@ -92,19 +92,34 @@ export function validateOptionsTree(options) {
     .map(([width, override]) => [Number(width), override])
     .sort((a, b) => a[0] - b[0])
   for (const [width, override] of entries) {
-    if (!Number.isFinite(width) || width < 0) throw new RangeError('Carousel: breakpoint widths must be non-negative numbers')
-    if (!override || typeof override !== 'object' || Array.isArray(override)) {
-      throw new TypeError('Carousel: breakpoint overrides must be objects')
-    }
-    if (Object.prototype.hasOwnProperty.call(override, 'plugins')
-      || Object.prototype.hasOwnProperty.call(override, 'startIndex')
-      || Object.prototype.hasOwnProperty.call(override, 'breakpoints')) {
-      throw new TypeError('Carousel: nested breakpoints, plugins, and startIndex overrides are not supported')
-    }
+    validateBreakpointOverride(width, override)
     Object.assign(resolved, override)
     delete resolved.breakpoints
     validateResolvedOptions(resolved)
   }
 }
 
+function validateBreakpointOverride(width, override) {
+  if (!Number.isFinite(width) || width < 0) throw new RangeError('Carousel: breakpoint widths must be non-negative numbers')
+  if (!override || typeof override !== 'object' || Array.isArray(override)) {
+    throw new TypeError('Carousel: breakpoint overrides must be objects')
+  }
+  if (Object.prototype.hasOwnProperty.call(override, 'plugins')
+    || Object.prototype.hasOwnProperty.call(override, 'startIndex')
+    || Object.prototype.hasOwnProperty.call(override, 'breakpoints')) {
+    throw new TypeError('Carousel: nested breakpoints, plugins, and startIndex overrides are not supported')
+  }
+}
 
+/** Capture responsive override records without rereading application accessors. */
+export function snapshotBreakpoints(breakpoints) {
+  if (!breakpoints || typeof breakpoints !== 'object' || Array.isArray(breakpoints)) {
+    throw new TypeError('Carousel: breakpoints must be an object')
+  }
+  return Object.fromEntries(Object.entries(breakpoints).map(([width, override]) => {
+    // Check the original record before copying, including non-enumerable
+    // forbidden fields and malformed values that spreading would disguise.
+    validateBreakpointOverride(Number(width), override)
+    return [width, { ...override }]
+  }))
+}

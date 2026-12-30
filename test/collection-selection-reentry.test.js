@@ -605,3 +605,81 @@ for (const loop of [false, true]) {
     assert.equal(scroll.getState().running, true)
   })
 }
+
+test('core option updates merge one accessor snapshot into the current selection and configuration', t => {
+  const { carousel, host } = createCarousel(t)
+  const target = carousel.getSlideElement(2)
+  let reads = 0
+  carousel.update({
+    get gap() {
+      reads++
+      carousel.update({ ariaLabel: 'Updated gallery' })
+      carousel.goTo(2)
+      return 24
+    },
+  })
+  assert.equal(reads, 1)
+  assert.equal(carousel.getIndex(), 2)
+  assert.equal(carousel.getSlideElement(), target)
+  assert.equal(host.querySelector('.carousel').getAttribute('aria-label'), 'Updated gallery')
+  assert.equal(carousel.getRenderState().step, 424)
+})
+
+test('breakpoint patch accessors are captured once before reading current base options', t => {
+  const { carousel, host } = createCarousel(t)
+  let mapReads = 0, fieldReads = 0
+  carousel.update({
+    get breakpoints() {
+      mapReads++
+      return {
+        600: {
+          get gap() {
+            fieldReads++
+            carousel.update({ ariaLabel: 'Responsive gallery' })
+            carousel.goTo(2)
+            return 15
+          },
+        },
+      }
+    },
+  })
+  assert.equal(mapReads, 1)
+  assert.equal(fieldReads, 1)
+  assert.equal(carousel.getIndex(), 2)
+  assert.equal(host.querySelector('.carousel').getAttribute('aria-label'), 'Responsive gallery')
+})
+
+test('an option getter may dispose its carousel without reviving the outer update', t => {
+  const { carousel, host } = createCarousel(t)
+  let destroyed = 0
+  carousel.on('destroy', () => destroyed++)
+  carousel.update({
+    get breakpoints() { carousel.destroy(); return { 600: { gap: 10 } } },
+  })
+  assert.equal(destroyed, 1)
+  assert.equal(carousel.getRenderState(), null)
+  assert.equal(host.children.length, 0)
+})
+
+test('option snapshot failures leave nested successful updates intact and retain breakpoint validation', t => {
+  const { carousel, host } = createCarousel(t)
+  const failure = new Error('option read failed')
+  assert.throws(() => carousel.update({
+    get gap() { carousel.goTo(2); carousel.update({ ariaLabel: 'Nested label' }); return 24 },
+    get slidesPerView() { throw failure },
+  }), error => error === failure)
+  assert.equal(carousel.getIndex(), 2)
+  assert.equal(host.querySelector('.carousel').getAttribute('aria-label'), 'Nested label')
+  assert.equal(carousel.getRenderState().step, 400)
+  const forbidden = Object.defineProperty({}, 'plugins', { value: [] })
+  for (const breakpoints of [null, [], { 1: null }, { 1: [] }, { 1: forbidden }, { '-1': {} }]) {
+    assert.throws(() => carousel.update({ breakpoints }))
+    assert.equal(carousel.getIndex(), 2)
+    assert.equal(carousel.getRenderState().step, 400)
+  }
+  carousel.update({ gap: 12, breakpoints: { 600: { gap: 25 } } })
+  carousel.update({ ariaLabel: 'Base label' })
+  assert.equal(carousel.getRenderState().step, 412)
+  carousel.update({ breakpoints: undefined })
+  assert.equal(carousel.getRenderState().step, 412)
+})

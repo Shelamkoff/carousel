@@ -152,6 +152,8 @@ Factories and cleanup hooks are synchronous. Promise results are rejected throug
 
 Breakpoint values override base options. Breakpoint changes, collection mutations and `update(options)` reuse the DOM of unaffected slides. Call `refresh(index)` to rerender one slide or `refresh()` to rerender the collection. Navigation completes immediately when the user prefers reduced motion (`prefers-reduced-motion: reduce`).
 
+Partial `update(options)` captures enumerable option and supplied breakpoint-record values before merging with the current configuration. Nested application updates keep omitted values, and an update whose option accessor destroys the carousel does not revive it.
+
 ```js
 const carousel = new Carousel('#gallery', slides, {
   slidesPerView: 1,

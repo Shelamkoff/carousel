@@ -1,7 +1,7 @@
 import { EventBus } from '@shelamkoff/event-bus'
 import { SlideManager } from './SlideManager.js'
 import { validateSlide, validateSlides } from './slideData.js'
-import { DEFAULTS, validateResolvedOptions, validateOptionsTree } from './options.js'
+import { DEFAULTS, validateResolvedOptions, validateOptionsTree, snapshotBreakpoints } from './options.js'
 import { createPluginScope } from './PluginScope.js'
 import { createRenderState } from './renderState.js'
 import { FadeTransition } from './transitions/FadeTransition.js'
@@ -1386,25 +1386,23 @@ export class Carousel {
     if (!options || typeof options !== 'object' || Array.isArray(options)) {
       throw new TypeError('Carousel: options must be an object')
     }
-    if (options.breakpoints !== undefined
-      && (!options.breakpoints || typeof options.breakpoints !== 'object' || Array.isArray(options.breakpoints))) {
-      throw new TypeError('Carousel: breakpoints must be an object')
-    }
     if (Object.prototype.hasOwnProperty.call(options, 'plugins')) {
       throw new TypeError('Carousel: plugins cannot be changed through update(); use use()')
     }
     if (Object.prototype.hasOwnProperty.call(options, 'startIndex')) {
       throw new TypeError('Carousel: startIndex is constructor-only')
     }
+    // Application accessors may synchronously update the live configuration,
+    // navigate, or destroy the carousel. Capture the patch (including supplied
+    // breakpoint records) before reading the current selection and options.
+    const patch = { ...options }
+    if (patch.breakpoints !== undefined) patch.breakpoints = snapshotBreakpoints(patch.breakpoints)
+    if (this.#destroyed) return
     const currentIndex = this.#collectionIndex()
     const previousOptions = this.#options
-    const nextOptions = { ...previousOptions, ...options }
+    const nextOptions = { ...previousOptions, ...patch }
     validateOptionsTree(nextOptions)
-    if (nextOptions.breakpoints) {
-      nextOptions.breakpoints = Object.fromEntries(
-        Object.entries(nextOptions.breakpoints).map(([width, override]) => [width, { ...override }]),
-      )
-    }
+    if (this.#destroyed) return
     if (this.#focusRequest) this.#focusRequest.cancelled = true
     this.#breakpointManager.updateBase(nextOptions)
     try {
