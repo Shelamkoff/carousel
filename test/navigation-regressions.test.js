@@ -3561,3 +3561,49 @@ test('fade retires its transition suppression without overwriting newer authored
     assert.equal(slide.style.getPropertyValue('transition'), 'background-color 300ms')
   } finally { carousel.destroy() }
 })
+
+
+for (const kind of ['cover', 'surfaces']) {
+  test(`an active ${kind} transition reports its captured name when cleanup changes the definition`, () => {
+    for (const stage of ['initial', 'render', 'destroy', 'cancel']) {
+      const primary = new Error('primary ' + stage)
+      let readable = true, armed = true, cleaned = 0
+      const fail = () => { readable = false; throw primary }
+      const create = () => ({
+        render(progress) {
+          if (armed && (stage === 'initial' && progress === 0 || stage === 'render' && progress > 0)) fail()
+        },
+        destroy() {
+          cleaned++
+          if (armed && ['destroy', 'cancel'].includes(stage)) fail()
+        },
+      })
+      const transition = { kind, get name() {
+        if (!readable) throw new Error('secondary name access')
+        return 'active-' + kind
+      }, ...(kind === 'cover' ? { create } : { createSurfaces: create }) }
+      const { carousel, viewport } = mount(300, 3, { loop: true, transition, transitionDuration: 100 })
+      viewport.ownerDocument = document
+      const { events, errors } = observeTransitionLifecycle(carousel)
+      try {
+        assert.doesNotThrow(() => carousel.next())
+        if (stage === 'cancel') {
+          frame(20)
+          assert.doesNotThrow(() => carousel.update({ gap: 8, transition: 'slide', transitionDuration: 0 }))
+        } else if (stage !== 'initial') assert.doesNotThrow(() => frame(stage === 'render' ? 20 : 120))
+        assert.deepEqual(errors, [primary], stage)
+        assert.deepEqual(events, stage === 'cancel'
+          ? ['start:1', 'error:active-' + kind]
+          : ['start:1', 'error:active-' + kind, 'end:1', 'change:0:1'], stage)
+        assert.equal(viewport.querySelector('.carousel__transition'), null)
+        assert.equal(carousel.getRenderState().phase, 'idle', stage)
+        assert.equal(carousel.getIndex(), stage === 'cancel' ? 0 : 1, stage)
+        assert.equal(cleaned, 1, stage)
+        readable = true; armed = false
+        carousel.next()
+        frame(120)
+        assert.equal(carousel.getIndex(), stage === 'cancel' ? 1 : 2, stage)
+      } finally { readable = true; armed = false; carousel.destroy() }
+    }
+  })
+}

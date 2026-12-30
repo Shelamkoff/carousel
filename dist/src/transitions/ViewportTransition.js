@@ -19,6 +19,7 @@ export class ViewportTransition {
   #viewport
   #overlay
   #definition
+  #name
   #instance = null
   #direction
   #destroyed = false
@@ -30,7 +31,10 @@ export class ViewportTransition {
     const document = viewport.ownerDocument ?? globalThis.document
     const overlay = document.createElement('div')
     overlay.className = 'carousel__transition'
-    overlay.dataset.transition = this.#definition.name
+    // The active layer owns its diagnostic identity. User code may retire
+    // or mutate its definition before a later render/cleanup reports an error.
+    this.#name = this.#definition.name
+    overlay.dataset.transition = this.#name
     overlay.setAttribute('aria-hidden', 'true')
     overlay.inert = true
     Object.assign(overlay.style, {
@@ -40,7 +44,7 @@ export class ViewportTransition {
     this.#overlay = overlay
   }
 
-  get name() { return this.#definition.name }
+  get name() { return this.#name }
 
   /** Register this owner in Carousel before entering application callbacks. */
   initialize() {

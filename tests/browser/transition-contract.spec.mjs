@@ -292,3 +292,75 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
     }
   })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test(`active decorative owner errors retain the captured transition name (${entry})`, async ({ page }) => {
+    await page.route('**/__transition_active_name__', route => route.fulfill({
+      contentType: 'text/html', body: `<!doctype html>
+        <link rel="stylesheet" href="/styles/carousel.css">
+        <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>`,
+    }))
+    await page.goto('/__transition_active_name__')
+    await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+    for (const kind of ['cover', 'surfaces']) for (const stage of ['initial', 'render', 'destroy', 'cancel']) for (const mutation of ['unreadable', 'renamed']) {
+      const start = await page.evaluate(async ({ entry, kind, stage, mutation }) => {
+        const { Carousel } = await import(entry)
+        const host = document.createElement('main'); host.style.width = '360px'; document.body.append(host)
+        let changed = false, armed = true, cleaned = 0, creates = 0, retiredReads = 0
+        const failure = new Error('primary ' + stage)
+        const fail = () => { changed = true; throw failure }
+        const create = () => {
+          creates++
+          return {
+            render(progress) {
+              if (armed && (stage === 'initial' && progress === 0 || stage === 'render' && progress > 0)) fail()
+            },
+            destroy() { cleaned++; if (armed && ['destroy', 'cancel'].includes(stage)) fail() },
+          }
+        }
+        const definition = { kind, get name() {
+          if (!changed) return 'active-' + kind
+          retiredReads++
+          if (mutation === 'unreadable') throw new Error('secondary name access')
+          return 'retired-name'
+        }, ...(kind === 'cover' ? { create } : { createSurfaces: create }) }
+        const carousel = new Carousel(host, ['A', 'B', 'C'].map(content => ({ content })), { loop: true, transition: definition, transitionDuration: 400 })
+        const events = []
+        carousel.on('transition:error', ({ name, error }) => events.push(['error', name, error === failure]))
+        carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+        carousel.on('slide:change', ({ index }) => events.push(['change', index]))
+        const read = () => ({ index: carousel.getIndex(), phase: carousel.getRenderState().phase,
+          overlays: host.querySelectorAll('.carousel__transition').length, events: [...events], cleaned, creates, retiredReads })
+        window.activeNameFixture = { carousel, host, read, disarm() { changed = false; armed = false } }
+        let thrown = null
+        try { carousel.next() } catch (error) { thrown = error.message }
+        return thrown
+      }, { entry, kind, stage, mutation })
+      try {
+        expect(start, [kind, stage, mutation].join(' ') + ' synchronous').toBeNull()
+        if (stage === 'cancel') {
+          await page.clock.runFor(64)
+          const error = await page.evaluate(() => {
+            try { activeNameFixture.carousel.update({ gap: 8, transition: 'slide', transitionDuration: 0 }); return null }
+            catch (error) { return error.message }
+          })
+          expect(error).toBeNull()
+        } else await page.clock.runFor(500)
+        const cancelled = stage === 'cancel'
+        const failed = await page.evaluate(() => activeNameFixture.read())
+        expect(failed, [kind, stage, mutation].join(' ')).toEqual({ index: cancelled ? 0 : 1,
+          phase: 'idle', overlays: 0, cleaned: 1, creates: 1, retiredReads: 0,
+          events: cancelled ? [['error', 'active-' + kind, true]]
+            : [['error', 'active-' + kind, true], ['end', 1], ['change', 1]] })
+        await page.evaluate(() => { activeNameFixture.disarm(); activeNameFixture.carousel.next() })
+        await page.clock.runFor(500)
+        const retry = await page.evaluate(() => activeNameFixture.read())
+        expect(retry).toMatchObject({ index: cancelled ? 1 : 2, phase: 'idle', overlays: 0 })
+        expect(retry.events.slice(failed.events.length)).toEqual([['end', cancelled ? 1 : 2], ['change', cancelled ? 1 : 2]])
+      } finally {
+        await page.evaluate(() => { activeNameFixture.disarm(); activeNameFixture.carousel.destroy(); activeNameFixture.host.remove() })
+      }
+    }
+  })
+}

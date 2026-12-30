@@ -14,6 +14,7 @@ export function isSurfaceTransition(transition) {
 export class SurfaceTransition {
   #viewport
   #definition
+  #name
   #input
   #overlay
   #hitShield = null
@@ -41,7 +42,9 @@ export class SurfaceTransition {
     this.#commitAt = definition.commitAt ?? 1
     this.#overlay = viewport.ownerDocument.createElement('div')
     this.#overlay.className = 'carousel__transition carousel__transition--surfaces'
-    this.#overlay.dataset.transition = definition.name
+    // Capture the active layer's identity before entering renderer callbacks.
+    this.#name = definition.name
+    this.#overlay.dataset.transition = this.#name
     this.#overlay.setAttribute('aria-hidden', 'true')
     this.#overlay.inert = true
     Object.assign(this.#overlay.style, {
@@ -50,7 +53,7 @@ export class SurfaceTransition {
     })
   }
 
-  get name() { return this.#definition.name }
+  get name() { return this.#name }
   get commitAt() { return this.#commitAt }
 
   /** Core registers this owner before clone/create callbacks can reenter. */
