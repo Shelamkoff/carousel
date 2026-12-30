@@ -50,6 +50,7 @@ export function createSwipe(options = {}) {
   let cachedPointerId = -1
   let trackMouseButton = false
   let cachedVertical = false
+  let layoutPerClientPixel = 1
   let cachedGeometry = null
 
   /** @type {((e: PointerEvent) => void) | null} */
@@ -131,6 +132,15 @@ export function createSwipe(options = {}) {
         cachedPerView = context.getSlidesPerView()
         cachedGeometry = context.getNavigationGeometry?.() ?? null
         cachedVertical = context.options?.orientation === 'vertical'
+        // Pointer coordinates are visual CSS pixels, but the geometry uses
+        // the untransformed fractional layout border box. Cache the conversion
+        // for an axis-aligned scaled viewport rather than reading layout on
+        // each move. Gesture threshold/direction still use client pixels.
+        const visual = viewport.getBoundingClientRect?.()
+        const visualSize = cachedVertical ? visual?.height : visual?.width
+        const layoutSize = cachedGeometry?.viewportSize
+        const ratio = layoutSize > 0 && visualSize > 0 ? layoutSize / visualSize : 1
+        layoutPerClientPixel = Number.isFinite(ratio) && ratio > 0 ? ratio : 1
 
       }
 
@@ -160,7 +170,7 @@ export function createSwipe(options = {}) {
         trackMoved = true
         e.preventDefault()
 
-        let newPos = startPosition - delta
+        let newPos = startPosition - delta * layoutPerClientPixel
 
         if (!cachedLoop) {
           const maxPos = cachedGeometry?.maxPosition ?? Math.max(0, cachedN - cachedPerView) * cachedStep

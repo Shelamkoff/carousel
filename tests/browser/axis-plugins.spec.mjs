@@ -246,3 +246,65 @@ test('nested galleries keep parallax styles, wrappers, keyboard and pointer owne
   })
   expect(preserved).toBe(true)
 })
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const orientation of ['horizontal', 'vertical']) {
+    test('native swipe follows the pointer inside a scaled viewport (' + entry + ', ' + orientation + ')', async ({ page }) => {
+      await page.goto('/tests/browser/lifecycle.html')
+      await expect(page.locator('body')).toHaveAttribute('data-status', 'pass')
+      for (const [sx, sy, loop] of [[1, 1, false], [1.5, .75, false], [.75, 1.5, true]]) {
+        const before = await page.evaluate(async ({ entry, orientation, sx, sy, loop }) => {
+          const { Carousel, createSwipe } = await import(entry)
+          const host = document.createElement('div')
+          host.id = 'scaled-swipe'
+          host.style.cssText = 'position:fixed;left:60px;top:50px;width:320px;transform-origin:top left;'
+            + 'transform:scale(' + sx + ',' + sy + ')'
+          document.body.append(host)
+          const carousel = new Carousel(host, Array.from({ length: 5 }, (_, i) => ({
+            content: '<div style="height:180px;background:#d8e6ff">Card ' + i + '</div>',
+          })), { orientation, viewportHeight: 280, transitionDuration: 0, loop,
+            startIndex: 1, plugins: [createSwipe({ mouse: true })] })
+          window.__scaledSwipe = { carousel, host }
+          const viewport = host.querySelector('.carousel__viewport').getBoundingClientRect()
+          const slide = carousel.getSlideElement(1).getBoundingClientRect()
+          return { x: viewport.left + viewport.width * .7, y: viewport.top + viewport.height * .7,
+            position: carousel.getRenderState().position,
+            edge: orientation === 'horizontal' ? slide.left : slide.top }
+        }, { entry, orientation, sx, sy, loop })
+        const vertical = orientation === 'vertical'
+        const visualDelta = 80 * (vertical ? sy : sx)
+        await page.mouse.move(before.x, before.y)
+        await page.mouse.down()
+        await page.mouse.move(before.x - (vertical ? 0 : visualDelta),
+          before.y - (vertical ? visualDelta : 0), { steps: 4 })
+        const during = await page.evaluate(orientation => {
+          const { carousel } = window.__scaledSwipe
+          const slide = carousel.getSlideElement(1).getBoundingClientRect()
+          return { position: carousel.getRenderState().position,
+            edge: orientation === 'horizontal' ? slide.left : slide.top }
+        }, orientation)
+        await page.mouse.up()
+        const after = await page.evaluate(() => window.__scaledSwipe.carousel.getIndex())
+        expect(during.position - before.position).toBeCloseTo(80, 2)
+        expect(before.edge - during.edge).toBeCloseTo(visualDelta, 2)
+        expect(after).toBe(2)
+        await page.evaluate(() => window.__scaledSwipe.carousel.goTo(1))
+        // Threshold remains a client-pixel gesture policy, including when
+        // 45 visual pixels correspond to more than 50 layout pixels.
+        await page.mouse.move(before.x, before.y)
+        await page.mouse.down()
+        await page.mouse.move(before.x - (vertical ? 0 : 45), before.y - (vertical ? 45 : 0), { steps: 4 })
+        await page.mouse.up()
+        const snapped = await page.evaluate(() => {
+          const { carousel, host } = window.__scaledSwipe
+          const index = carousel.getIndex()
+          const position = carousel.getRenderState().position
+          carousel.destroy(); host.remove()
+          return { index, position }
+        })
+        expect(snapped.index).toBe(1)
+        expect(snapped.position).toBeCloseTo(before.position, 2)
+      }
+    })
+  }
+}
