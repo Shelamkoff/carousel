@@ -330,3 +330,74 @@ test('parallax child moves cannot restore superseded numeric frame transforms', 
     })
   }
 })
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test('effect shorthand removal restores partial host declarations (' + entry + ')', async ({ page }) => {
+    const result = await page.evaluate(async entry => {
+      const { Carousel, createSlideEffect } = await import(entry)
+      const host = document.createElement('div')
+      host.style.width = '500px'
+      document.body.append(host)
+      const carousel = new Carousel(host, [{ content: '<div class="card">A</div>' }, { content: 'B' }],
+        { transitionDuration: 0 })
+      const card = carousel.getSlideElement(0).querySelector('.card')
+      const cases = [
+        ['margin', '10px', [['margin-left', '7px', 'important']]],
+        ['padding', '12px 14px', [['padding-top', '3px', ''], ['padding-right', '6px', 'important']]],
+        ['border', '2px solid red', [['border-left-width', '4px', 'important'], ['border-top-style', 'dotted', '']]],
+      ]
+      const values = () => [...card.style].sort().map(name => [
+        name, card.style.getPropertyValue(name), card.style.getPropertyPriority(name),
+      ])
+      const observations = []
+      const effect = (name, property, value) => createSlideEffect({ name, create({ setStyle }) {
+        return { render() { setStyle(card, property, value) } }
+      } })
+      try {
+        for (const [property, applied, initial] of cases) {
+          card.style.cssText = ''
+          for (const args of initial) card.style.setProperty(...args)
+          const expected = values()
+          const first = effect('first', property, applied)
+          const second = effect('second', property, applied)
+          carousel.use(first)
+          carousel.use(second)
+          const during = card.style.getPropertyValue(property)
+          carousel.unuse(first.name)
+          const remaining = card.style.getPropertyValue(property)
+          card.style.setProperty('color', 'green')
+          carousel.unuse(second.name)
+          observations.push({ during: Boolean(during), remaining: Boolean(remaining), actual: values(),
+            expected: [...expected, ['color', 'green', '']].sort((a, b) => a[0].localeCompare(b[0])) })
+        }
+        // A complete, variable-backed host shorthand is serialized as one value;
+        // it must remain intact when restored as a whole.
+        card.style.cssText = 'margin: var(--host-margin) !important'
+        const whole = card.style.cssText
+        const complete = effect('complete', 'margin', '10px')
+        carousel.use(complete)
+        carousel.unuse(complete.name)
+        const restoredWhole = card.style.cssText
+        card.style.cssText = 'margin-left:7px !important'
+        const empty = effect('empty', 'margin', '')
+        carousel.use(empty)
+        const cleared = card.style.cssText
+        carousel.unuse(empty.name)
+        const restoredEmpty = card.style.cssText
+        carousel.use(empty)
+        card.style.setProperty('margin-top', '9px', 'important')
+        carousel.unuse(empty.name)
+        return { observations, whole, restoredWhole, cleared, restoredEmpty, newer: card.style.cssText }
+      } finally { carousel.destroy(); host.remove() }
+    }, entry)
+    for (const { during, remaining, actual, expected } of result.observations) {
+      expect(during).toBe(true)
+      expect(remaining).toBe(true)
+      expect(actual).toEqual(expected)
+    }
+    expect(result.restoredWhole).toBe(result.whole)
+    expect(result.cleared).toBe('')
+    expect(result.restoredEmpty).toBe('margin-left: 7px !important;')
+    expect(result.newer).toBe('margin-top: 9px !important;')
+  })
+}
