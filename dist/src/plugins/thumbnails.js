@@ -147,9 +147,12 @@ export function createThumbnails(options = {}) {
     destroy() {
       unsubs.forEach(fn => fn())
       unsubs = []
+      // Retire this strip's marker before DOM disconnection. A blur or
+      // disconnect callback can install a new thumbnails owner synchronously.
+      if (position === 'left' || position === 'right') {
+        ctx?.getRoot()?.classList.remove(`carousel--thumbs-${position}`)
+      }
       container?.remove()
-      const root = ctx?.getRoot()
-      root?.classList.remove('carousel--thumbs-left', 'carousel--thumbs-right')
       container = null
       thumbEls = []
       thumbImages = []

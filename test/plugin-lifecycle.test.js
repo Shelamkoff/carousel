@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Carousel } from '../src/Carousel.js'
 import { createAutoplay } from '../src/plugins/autoplay.js'
 import { createParallax } from '../src/plugins/parallax.js'
+import { createThumbnails } from '../src/plugins/thumbnails.js'
 
 // Exercise the real Carousel subscription scope and EventBus. This small DOM
 // fixture supplies only layout, tree operations and the clock used by parallax.
@@ -712,4 +713,32 @@ test('core and owned event subscriptions dispatch detached callbacks and retain 
   context.emit('resize', { slidesPerView: 4 })
   assert.equal(trace.length, 5)
   assert.equal(boundCalls.length, 5)
+})
+
+test('thumbnail teardown retires its own layout marker before a replacement installs', t => {
+  for (const before of ['bottom', 'left', 'right']) for (const after of ['bottom', 'left', 'right']) {
+    const { carousel, host } = mount(t, [createThumbnails({ position: before })])
+    const root = host.querySelector('.carousel')
+    const retiring = root.querySelector('.carousel__thumbnails')
+    const remove = retiring.remove.bind(retiring)
+    const replacement = createThumbnails({ position: after })
+    let removals = 0
+    retiring.remove = () => {
+      removals++
+      remove()
+      carousel.use(replacement)
+    }
+    assert.equal(carousel.unuse('thumbnails'), true)
+    assert.equal(removals, 1)
+    assert.equal(carousel.getPlugin('thumbnails'), replacement)
+    assert.equal(retiring.parentNode, null)
+    assert.deepEqual(['left', 'right'].filter(side => root.classList.contains('carousel--thumbs-' + side)),
+      after === 'bottom' ? [] : [after], before + ' -> ' + after)
+    assert.equal(root.children.filter(child => child.classList.contains('carousel__thumbnails')).length, 1)
+    carousel.unuse('thumbnails')
+    assert.equal(root.querySelector('.carousel__thumbnails'), null)
+    assert.equal(root.classList.contains('carousel--thumbs-left'), false)
+    assert.equal(root.classList.contains('carousel--thumbs-right'), false)
+    carousel.destroy()
+  }
 })

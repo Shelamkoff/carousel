@@ -547,3 +547,60 @@ for (const entry of ['/src/index.js', '/dist/src/index.js']) {
     }
   })
 }
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test(`replacing focused thumbnails from their blur callback preserves the new side layout (${entry})`, async ({ page }) => {
+    await page.route('**/__thumbnail_marker_owner__', route => route.fulfill({
+      contentType: 'text/html',
+      body: '<link rel="stylesheet" href="/styles/carousel.css"><div id="gallery" style="width:480px"></div><script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>',
+    }))
+    await page.goto('/__thumbnail_marker_owner__')
+    await page.evaluate(async entry => {
+      const { Carousel, createThumbnails } = await import(entry)
+      const host = document.getElementById('gallery')
+      const carousel = new Carousel(host, ['A','B','C'].map(content => ({ content })), {
+        transitionDuration: 0, plugins: [createThumbnails({ position: 'left' })],
+      })
+      const root = host.querySelector('.carousel')
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      window.thumbnailOwnerFixture = { carousel, root, createThumbnails }
+    }, entry)
+    const result = await page.evaluate(() => {
+      const { carousel, root, createThumbnails } = window.thumbnailOwnerFixture
+      const old = root.querySelector('.carousel__thumbnails')
+      const oldThumb = old.querySelector('button:nth-child(2)')
+      oldThumb.focus()
+      const focused = oldThumb === document.activeElement
+      let blurred = false
+      oldThumb.addEventListener('blur', () => {
+        blurred = true
+        carousel.use(createThumbnails({ position: 'right' }))
+      }, { once: true })
+      const removed = carousel.unuse('thumbnails')
+      const container = root.querySelector('.carousel__thumbnails')
+      const viewport = root.querySelector('.carousel__viewport')
+      const a = container?.getBoundingClientRect(), b = viewport.getBoundingClientRect()
+      return {
+        focused, blurred, removed, oldGone: !old.isConnected, replacement: !!carousel.getPlugin('thumbnails'),
+        count: root.querySelectorAll('.carousel__thumbnails').length,
+        markers: [root.classList.contains('carousel--thumbs-left'), root.classList.contains('carousel--thumbs-right')],
+        flex: getComputedStyle(root).display, beside: !!a && a.left >= b.right - 1,
+      }
+    })
+    expect(result).toEqual({ focused: true, blurred: true, removed: true, oldGone: true, replacement: true, count: 1,
+      markers: [false, true], flex: 'flex', beside: true })
+    await page.getByRole('button', { name: 'Go to slide 3' }).click()
+    expect(await page.evaluate(() => window.thumbnailOwnerFixture.carousel.getIndex())).toBe(2)
+    const retired = await page.evaluate(() => {
+      const { carousel, root } = window.thumbnailOwnerFixture
+      carousel.unuse('thumbnails')
+      const status = {
+        markers: [root.classList.contains('carousel--thumbs-left'), root.classList.contains('carousel--thumbs-right')],
+        count: root.querySelectorAll('.carousel__thumbnails').length,
+      }
+      carousel.destroy()
+      return status
+    })
+    expect(retired).toEqual({ markers: [false, false], count: 0 })
+  })
+}
