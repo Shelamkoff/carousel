@@ -807,6 +807,44 @@ test('malformed breakpoint overrides are rejected before cloning normalizes them
   }
 })
 
+test('off removes persistent and independent once registrations of the original handler on that event', () => {
+  const { carousel } = mount(100, 2, { transitionDuration: 0 })
+  const calls = []
+  const handler = event => calls.push(event.index)
+  const other = []
+  try {
+    carousel.on('slide:change', handler)
+    const stale = carousel.once('slide:change', handler)
+    carousel.once('slide:change', handler)
+    carousel.once('transition:end', handler)
+    carousel.once('slide:change', ({ index }) => other.push(index))
+    carousel.off('slide:change', handler)
+    carousel.goTo(1)
+    assert.deepEqual(calls, [1], 'removing one event keeps the other event subscription')
+    assert.deepEqual(other, [1], 'an unrelated listener stays subscribed')
+    carousel.once('slide:change', handler)
+    stale()
+    carousel.goTo(0)
+    carousel.goTo(1)
+    assert.deepEqual(calls, [1, 0], 'a stale disposer cannot cancel a later one-time registration')
+  } finally { carousel.destroy() }
+})
+
+test('one once disposer retires only its own pending callback inside the active event batch', () => {
+  const { carousel } = mount(100, 2, { transitionDuration: 0 })
+  const indices = []
+  const handler = ({ index }) => indices.push(index)
+  try {
+    let dispose
+    carousel.on('slide:change', () => dispose())
+    dispose = carousel.once('slide:change', handler)
+    carousel.once('slide:change', handler)
+    carousel.goTo(1)
+    carousel.goTo(0)
+    assert.deepEqual(indices, [1])
+  } finally { carousel.destroy() }
+})
+
 test('once callbacks remain single-use when a preceding listener emits recursively', () => {
   const probe = { name: 'event-probe', install(ctx) { this.ctx = ctx } }
   const { carousel } = mount(100, 2, { transitionDuration: 0, plugins: [probe] })

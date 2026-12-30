@@ -599,7 +599,7 @@ Keep slide geometry in the JavaScript options: `geometry`, `layout`, `gap`, `sli
 | `removeSlide(index)` | `void` | Removes a logical slide and keeps the remaining index valid. |
 | `update(options)` | `void` | Updates layout and behavior while retaining unchanged content. `plugins` and `startIndex` are rejected. |
 | `on(event, handler)` | unsubscribe function | Subscribes to an event. |
-| `off(event, handler)` | `void` | Removes the exact handler. |
+| `off(event, handler)` | `void` | Removes this handler’s persistent and pending one-time registrations for this event; other handlers and events are unchanged. |
 | `once(event, handler)` | unsubscribe function | Subscribes for one emission. |
 | `destroy()` | `void` | Cancels animations, destroys plugins, removes generated DOM and listeners. |
 

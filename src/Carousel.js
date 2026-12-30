@@ -26,6 +26,7 @@ const ownedPluginInstances = new WeakSet()
  */
 export class Carousel {
   #events = new EventBus()
+  #onceByHandler = new WeakMap()
   #slideManager
   #trackRenderer
   /** @type {LoopEngine | null} */
@@ -1422,22 +1423,32 @@ export class Carousel {
     if (this.#destroyed) throw new Error('Carousel is destroyed')
     return this.#events.on(ev, fn)
   }
-  off(ev, fn) { this.#events.off(ev, fn) }
+  off(ev, fn) {
+    this.#events.off(ev, fn)
+    for (const entry of this.#onceByHandler.get(fn) ?? []) {
+      if (entry.event === ev) entry.cancel()
+    }
+  }
   once(ev, fn) {
     if (this.#destroyed) throw new Error('Carousel is destroyed')
     if (typeof fn !== 'function') throw new TypeError('Carousel: event handler must be a function')
-    let pending = true
-    const unsubscribe = this.#events.once(ev, (...args) => {
-      // An EventBus emission can already have snapshotted this wrapper when
-      // a nested emission consumes it. Guard that stale snapshot explicitly.
-      if (!pending) return
-      pending = false
-      return fn(...args)
-    })
-    return () => {
-      pending = false
-      unsubscribe()
+    // Keep the original callback addressable by off(), but keep each
+    // individual once registration and its idempotent disposer independent.
+    const byHandler = this.#onceByHandler
+    const entries = byHandler.get(fn) ?? new Set()
+    const forget = () => {
+      if (!entries.delete(entry)) return false
+      if (entries.size === 0) byHandler.delete(fn)
+      return true
     }
+    const unsubscribe = this.#events.once(ev, (...args) => {
+      // Ignore a stale snapshot after cancellation or a nested emission.
+      if (forget()) return fn(...args)
+    })
+    const entry = { event: ev, cancel: () => { if (forget()) unsubscribe() } }
+    entries.add(entry)
+    byHandler.set(fn, entries)
+    return entry.cancel
   }
 
   /* ═══════════════ Lifecycle ═══════════════ */
@@ -1478,5 +1489,6 @@ export class Carousel {
     this.#options = {}
     this.#resolvedOptions = {}
     this.#events.clear()
+    this.#onceByHandler = new WeakMap()
   }
 }
