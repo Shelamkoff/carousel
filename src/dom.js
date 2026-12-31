@@ -21,7 +21,7 @@ export function isValueControl(element) {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element?.isContentEditable) return true
   if ((tag === 'VIDEO' || tag === 'AUDIO') && element.controls) return true
   const roles = element?.getAttribute?.('role')
-  return typeof roles === 'string' && /(?:^|\s)(?:slider|spinbutton|textbox|searchbox|combobox|listbox)(?:\s|$)/i.test(roles)
+  return typeof roles === 'string' && /(?:^|\s)(?:slider|spinbutton|textbox|searchbox|combobox|listbox|radio|radiogroup|tab|tablist)(?:\s|$)/i.test(roles)
 }
 
 const formControls = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'FIELDSET', 'OPTION', 'OPTGROUP'])

@@ -498,12 +498,12 @@ test('native media controls and custom value widgets keep their drags inside sli
   } finally { swipe.destroy() }
 })
 
-test('custom sliders and spinbuttons keep value navigation keys even on nested thumb elements', () => {
+test('embedded ARIA widgets keep navigation keys on nested elements', () => {
   const { context, viewport, state } = fixture()
   const keyboard = createKeyboard()
   keyboard.install(context)
   try {
-    for (const role of ['slider', 'spinbutton']) {
+    for (const role of ['slider', 'spinbutton', 'tab', 'tablist', 'radio', 'radiogroup']) {
       const field = node()
       field.setAttribute('role', role)
       for (const key of ['Home', 'End', 'ArrowUp', 'ArrowDown']) {
