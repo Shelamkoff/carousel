@@ -15,7 +15,6 @@ export function createThumbnails(options = {}) {
   let container = null
   /** @type {HTMLElement[]} */
   let thumbEls = []
-  let slideKeys = []
   let thumbImages = []
   let thumbSources = []
   let thumbTargets = []
@@ -65,16 +64,6 @@ export function createThumbnails(options = {}) {
     if (!container || !ctx) return
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
-    const slides = ctx.getSlides()
-    // Original wrappers follow collection keys, including distinct occurrences
-    // of an anonymous slide and immutable updates to its thumbnail.
-    const slideKey = (slide, i) => slide.id ?? owner.getSlideElement?.(i) ?? slide
-    if (slides.length === slideKeys.length && slides.every((slide, i) => slideKey(slide, i) === slideKeys[i])) {
-      slides.forEach((slide, i) => updateThumb(i, slide))
-      updateActive()
-      return
-    }
-
     const focus = captureNavigationFocus(container, thumbEls)
     const previousTarget = thumbTargets[focus.index]
     const previousContainer = container
@@ -86,7 +75,8 @@ export function createThumbnails(options = {}) {
     thumbEls = []
     thumbImages = []
     thumbSources = []
-    slideKeys = slides.map(slideKey)
+    const slides = owner.getSlides()
+    // Blur may have moved or replaced the collection while clearing old controls.
     const slideElements = ctx.getSlideElements?.()
     thumbTargets = slides.map((_, index) => slideElements?.[index] ?? ctx.getSlideElement?.(index))
     for (let i = 0; i < slides.length; i++) {
@@ -161,7 +151,6 @@ export function createThumbnails(options = {}) {
       container?.remove()
       container = null
       thumbEls = []
-      slideKeys = []
       thumbImages = []
       thumbSources = []
       thumbTargets = []

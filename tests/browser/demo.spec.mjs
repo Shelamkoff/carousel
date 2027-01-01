@@ -1,14 +1,19 @@
 import { test, expect } from '@playwright/test'
 
-test('demo works without third-party requests and supports dynamic mounting', async ({ page }) => {
+test('demo works without third-party requests and supports dynamic mounting', async ({ page, request }) => {
   const errors = []
   const external = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const url = new URL(route.request().url())
     if (url.hostname !== '127.0.0.1' && url.protocol !== 'data:') {
       external.push(url.href)
       return route.abort()
+    }
+    // Read the local server's document directly. Host browser extensions
+    // and network helpers can otherwise inject markup before this assertion.
+    if (route.request().isNavigationRequest() && url.pathname === '/') {
+      return route.fulfill({ response: await request.get(url.href) })
     }
     return route.continue()
   })
