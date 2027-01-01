@@ -6,8 +6,10 @@ import { createSwipe } from '../src/plugins/swipe.js'
 import { createParallax } from '../src/plugins/parallax.js'
 import { createLazyLoad } from '../src/plugins/lazyload.js'
 import { createDots } from '../src/plugins/dots.js'
+import { createThumbnails } from '../src/plugins/thumbnails.js'
 import { createArrows } from '../src/plugins/arrows.js'
 import { createAutoplay } from '../src/plugins/autoplay.js'
+import { createAutoScroll } from '../src/plugins/autoScroll.js'
 
 const clock = { now: 0, next: 0, frames: new Map() }
 globalThis.HTMLElement = Element
@@ -736,6 +738,44 @@ for (const mode of ['throw', 'reject']) test('plugin cleanup survives logger ' +
   carousel.destroy()
   assert.deepEqual(calls, ['second', 'first'])
   assert.equal(host.children.length, 0)
+})
+
+test('off removes persistent and independent once registrations of the original handler on that event', () => {
+  const { carousel } = mount(100, 2, { transitionDuration: 0 })
+  const calls = []
+  const handler = event => calls.push(event.index)
+  const other = []
+  try {
+    carousel.on('slide:change', handler)
+    const stale = carousel.once('slide:change', handler)
+    carousel.once('slide:change', handler)
+    carousel.once('transition:end', handler)
+    carousel.once('slide:change', ({ index }) => other.push(index))
+    carousel.off('slide:change', handler)
+    carousel.goTo(1)
+    assert.deepEqual(calls, [1], 'removing one event keeps the other event subscription')
+    assert.deepEqual(other, [1], 'an unrelated listener stays subscribed')
+    carousel.once('slide:change', handler)
+    stale()
+    carousel.goTo(0)
+    carousel.goTo(1)
+    assert.deepEqual(calls, [1, 0], 'a stale disposer cannot cancel a later one-time registration')
+  } finally { carousel.destroy() }
+})
+
+test('one once disposer retires only its own pending callback inside the active event batch', () => {
+  const { carousel } = mount(100, 2, { transitionDuration: 0 })
+  const indices = []
+  const handler = ({ index }) => indices.push(index)
+  try {
+    let dispose
+    carousel.on('slide:change', () => dispose())
+    dispose = carousel.once('slide:change', handler)
+    carousel.once('slide:change', handler)
+    carousel.goTo(1)
+    carousel.goTo(0)
+    assert.deepEqual(indices, [1])
+  } finally { carousel.destroy() }
 })
 
 test('once callbacks remain single-use when a preceding listener emits recursively', () => {
@@ -2642,6 +2682,10 @@ test('surface navigation uses inert snapshots and restores live content on finis
     carousel.next()
     assert.deepEqual(errors, [])
     const overlay = viewport.children.find(node => node !== track)
+    const shield = viewport.children.find(node => node !== track && node !== overlay)
+    assert.ok(shield, 'pointer owner is separate from inert decorative content')
+    assert.equal(shield.getAttribute('aria-hidden'), 'true')
+    assert.notEqual(shield.inert, true)
     assert.equal(overlay.inert, true)
     assert.equal(overlay.getAttribute('aria-hidden'), 'true')
     assert.equal(track.style.opacity, '0')
@@ -2654,19 +2698,894 @@ test('surface navigation uses inert snapshots and restores live content on finis
     assert.equal(to.style.opacity, '0.5')
     frame(50)
     assert.equal(overlay.parentNode, null)
+    assert.equal(shield.parentNode, null)
     assert.equal(button.parentNode, source)
     assert.equal(track.style.opacity, '0.75')
     assert.equal(track.style.getPropertyValue('pointer-events'), '')
     carousel.update({ transition: createSurfacePageTurn({ perspective: 700 }) })
     carousel.prev()
     const turn = viewport.children.find(node => node !== track)
+    const turnShield = viewport.children.find(node => node !== track && node !== turn)
+    assert.ok(turnShield)
     assert.equal(turn.style.perspective, '700px')
     frame(50)
     assert.equal(turn.firstChild.style.transform, 'rotateY(45deg)')
     track.style.setProperty('opacity', '0.4')
     carousel.destroy()
     assert.equal(turn.parentNode, null)
+    assert.equal(turnShield.parentNode, null)
     assert.equal(track.style.opacity, '0.4')
     assert.deepEqual(errors, [])
   } finally { carousel.destroy() }
 })
+
+test('initial lazy rendering follows a collection replacement made by the selected factory', t => {
+  let intersect
+  const original = globalThis.IntersectionObserver
+  t.after(() => { globalThis.IntersectionObserver = original })
+  globalThis.IntersectionObserver = class {
+    targets = new Set()
+    constructor(callback) {
+      intersect = element => {
+        if (this.targets.has(element)) callback([{ target: element, isIntersecting: true }])
+      }
+    }
+    observe(element) { this.targets.add(element) }
+    unobserve(element) { this.targets.delete(element) }
+    disconnect() { this.targets.clear() }
+  }
+
+  const { carousel } = mount(100, 1, { loop: false })
+  t.after(() => carousel.destroy())
+  carousel.setSlides([{ id: 'initial', lazy: true, content() {
+    carousel.setSlides([
+      { id: 'selected', lazy: true, content: 'New selection' },
+      { id: 'neighbor', lazy: true, content: 'New neighbor' },
+    ])
+    return 'Obsolete'
+  } }])
+
+  carousel.use(createLazyLoad({ preload: 0 }))
+  assert.equal(carousel.getSlideElement(0).innerHTML, 'New selection')
+  const neighbor = carousel.getSlideElement(1)
+  assert.equal(neighbor.innerHTML, '')
+  intersect(neighbor)
+  assert.equal(neighbor.innerHTML, 'New neighbor')
+})
+
+test('removing swipe mid-drag releases motion for requested continuous scrolling', async t => {
+  const scroll = createAutoScroll({ pauseOnInteraction: false })
+  const { carousel, viewport } = mount(100, 4, {
+    loop: true, transitionDuration: 0, plugins: [scroll, createSwipe()],
+  })
+  t.after(() => carousel.destroy())
+  assert.equal(scroll.getState().running, true)
+  const pointer = { pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientY: 0 }
+  viewport.dispatchEvent({ ...pointer, type: 'pointerdown', clientX: 100 })
+  window.dispatchEvent({ ...pointer, type: 'pointermove', clientX: 40, preventDefault() {} })
+  assert.equal(carousel.getRenderState().phase, 'drag')
+
+  carousel.unuse('swipe')
+  window.dispatchEvent({ ...pointer, type: 'pointerup', clientX: 40 })
+  await Promise.resolve()
+  assert.equal(scroll.getState().running, true)
+  const position = carousel.getRenderState().position
+  frame(16)
+  frame(16)
+  assert.ok(carousel.getRenderState().position > position)
+})
+
+test('stationary tap preserves fractional continuous scrolling in both plugin orders', async t => {
+  for (const swipeFirst of [true, false]) {
+    const scroll = createAutoScroll({ speed: 500, pauseOnInteraction: false })
+    const swipe = createSwipe()
+    const { carousel, viewport } = mount(400, 4, {
+      loop: false, transitionDuration: 0, plugins: swipeFirst ? [swipe, scroll] : [scroll, swipe],
+    })
+    t.after(() => carousel.destroy())
+    frame(100)
+    frame(100)
+    const held = carousel.getRenderState().position
+    assert.ok(held > 0 && held < 200)
+    const pointer = { pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientX: 100, clientY: 0 }
+    viewport.dispatchEvent({ ...pointer, type: 'pointerdown' })
+    window.dispatchEvent({ ...pointer, type: 'pointerup' })
+    assert.equal(carousel.getRenderState().position, held)
+    await Promise.resolve()
+    assert.equal(scroll.getState().running, true)
+    carousel.destroy()
+  }
+})
+
+test('same-count slide replacement receives a complete autoplay interval', t => {
+  const timers = new Map()
+  let nextTimer = 0
+  window.setTimeout = (callback, delay) => { timers.set(++nextTimer, { callback, delay }); return nextTimer }
+  window.clearTimeout = id => timers.delete(id)
+  t.after(() => { delete window.setTimeout; delete window.clearTimeout })
+  const autoplay = createAutoplay({ interval: 1000, pauseOnHover: false, pauseOnFocus: false })
+  const { carousel } = mount(400, 3, { loop: true, plugins: [autoplay] })
+  t.after(() => carousel.destroy())
+  frame(600)
+  assert.equal(autoplay.getState().remaining, 400)
+  carousel.update({ gap: 10 })
+  assert.equal(autoplay.getState().remaining, 400)
+  carousel.updateSlide(0, { meta: { title: 'Edited title' } })
+  assert.equal(autoplay.getState().remaining, 400)
+  carousel.setSlides(['d', 'e', 'f'].map(id => ({ id, content: id })))
+  assert.equal(carousel.getSlide(0).id, 'd')
+  assert.equal(autoplay.getState().remaining, 1000)
+  assert.deepEqual([...timers.values()].map(timer => timer.delay), [1000])
+})
+
+test('responsive navigation rebuild restores focus to the matching destination', t => {
+  const { carousel, host } = mount(400, 4, {
+    loop: false, plugins: [createDots(), createThumbnails()],
+  })
+  t.after(() => carousel.destroy())
+  const original = Element.prototype.remove
+  t.mock.method(Element.prototype, 'remove', function () {
+    if (this === document.activeElement) document.activeElement = document.body
+    return original.call(this)
+  })
+  Element.prototype.focus = function () { document.activeElement = this }
+  Element.prototype.getRootNode = () => document
+  t.after(() => {
+    delete Element.prototype.focus
+    delete Element.prototype.getRootNode
+    delete document.activeElement
+  })
+  let gap = 12
+  for (const selector of ['.carousel__dots', '.carousel__thumbnails']) {
+    const group = host.querySelector(selector)
+    group.children[1].focus()
+    carousel.update({ gap: gap++ })
+    assert.equal(document.activeElement === group.children[1], true, selector)
+  }
+})
+
+test('queued lazy observation does not announce a slide converted to eager', t => {
+  let deliver
+  const original = globalThis.IntersectionObserver
+  t.after(() => { globalThis.IntersectionObserver = original })
+  globalThis.IntersectionObserver = class {
+    constructor(callback) { deliver = element => callback([{ target: element, isIntersecting: true }]) }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const { carousel } = mount(100, 2, { loop: false })
+  t.after(() => carousel.destroy())
+  carousel.updateSlide(1, { lazy: true, content: 'Pending' })
+  carousel.use(createLazyLoad({ preload: 0 }))
+  const target = carousel.getSlideElement(1)
+  const events = []
+  carousel.on('slide:lazyload', event => events.push(event.index))
+  carousel.updateSlide(1, { lazy: false, content: 'Eager' })
+  assert.equal(carousel.getSlideElement(1), target)
+  assert.equal(target.innerHTML, 'Eager')
+  deliver(target)
+  assert.deepEqual(events, [])
+  carousel.updateSlide(1, { lazy: true, content: 'Lazy again' })
+  deliver(target)
+  assert.deepEqual(events, [1])
+  assert.equal(target.innerHTML, 'Lazy again')
+})
+
+test('focus inside oversized geometry moves the physical viewport without selecting another slide', async t => {
+  for (const { sizes, loop } of [
+    { sizes: [720, 1200], loop: false },
+    { sizes: [720, 1200], loop: true },
+    { sizes: [1200], loop: false },
+    { sizes: [1200], loop: true },
+  ]) {
+    const mounted = mount(360, sizes.length, { loop, transitionDuration: 0,
+      geometry: { name: 'oversized', measure() {
+        let offset = 0
+        return { slides: sizes.map(size => { const slide = { offset, size }; offset += size; return slide }) }
+      } },
+    })
+    const { carousel, viewport, track } = mounted
+    t.after(() => carousel.destroy())
+    viewport.getBoundingClientRect = () => ({ left: 0, right: 360, width: 360 })
+    const focus = async (index, inset) => {
+      const slide = carousel.getSlideElement(index)
+      const input = new Element('input')
+      input.ownerDocument = document
+      input.getRootNode = () => document
+      input.getBoundingClientRect = () => {
+        const offset = carousel.getRenderState().slides.find(slot => slot.element === slide && !slot.isCopy).offset
+        const left = offset + inset
+        return { left, right: left + 40, width: 40 }
+      }
+      slide.getBoundingClientRect = () => {
+        const offset = carousel.getRenderState().slides.find(slot => slot.element === slide && !slot.isCopy).offset
+        return { left: offset, right: offset + sizes[index], width: sizes[index] }
+      }
+      slide.appendChild(input)
+      document.activeElement = input
+      viewport.dispatchEvent({ type: 'focusin', target: input, composedPath: () => [input, slide, track, viewport] })
+      viewport.scrollLeft = 200
+      await Promise.resolve()
+      const rect = input.getBoundingClientRect()
+      assert.ok(rect.left >= -0.5 && rect.right <= 360.5, `${loop}: ${index}, ${inset}, ${JSON.stringify(rect)}`)
+      assert.equal(carousel.getIndex(), index)
+      assert.equal(carousel.getRenderState().selectedIndex, index)
+      assert.equal(viewport.scrollLeft, 0)
+    }
+    for (let index = 0; index < sizes.length; index++) {
+      await focus(index, 8)
+      await focus(index, sizes[index] - 48)
+    }
+    for (let index = sizes.length - 1; index >= 0; index--) {
+      await focus(index, sizes[index] - 48)
+      await focus(index, 8)
+    }
+    // Logical navigation must continue to use normal snap destinations.
+    await focus(sizes.length - 1, sizes.at(-1) - 48)
+    carousel.goTo(0)
+    assert.equal(carousel.getIndex(), 0)
+    assert.equal(carousel.getRenderState().position % carousel.getNavigationGeometry().loopLength, 0)
+    if (sizes.length > 1) {
+      carousel.next()
+      assert.equal(carousel.getIndex(), 1)
+      carousel.prev()
+      assert.equal(carousel.getIndex(), 0)
+    }
+    carousel.destroy()
+  }
+  t.after(() => { document.activeElement = document.body })
+})
+
+
+for (const kind of ['cover', 'surfaces']) {
+  for (const scenario of [
+    { order: 'observer-first', target: 2, elapsed: 50, current: 0, expected: 2, position: 400 },
+    { order: 'media-first', target: 2, elapsed: 50, current: 0, expected: 2, position: 400 },
+    { order: 'media-first', target: 4, elapsed: 50, current: 0, expected: 3, position: 440 },
+    { order: 'media-first', target: 2, elapsed: 160, current: 2, expected: 2, position: 400 },
+  ]) {
+    const { order, target, elapsed, current, expected, position } = scenario
+    test(`responsive breakpoint and viewport resize order settle the same decorative destination: ${kind}, ${order}, target ${target}, time ${elapsed}`, async () => {
+      const matchMedia = window.matchMedia
+      try {
+        let matches = false
+        const mediaListeners = new Set()
+        window.matchMedia = query => query.includes('min-width') ? {
+          get matches() { return matches },
+          addEventListener(type, cb) { if (type === 'change') mediaListeners.add(cb) },
+          removeEventListener(type, cb) { if (type === 'change') mediaListeners.delete(cb) },
+        } : { matches: false, addEventListener() {}, removeEventListener() {} }
+
+        const frames = []
+        let destroyed = 0
+        const create = () => ({ render(progress) { frames.push(progress) }, destroy() { destroyed++ } })
+        const transition = kind === 'cover'
+          ? { name: 'responsive-cover', create }
+          : { kind: 'surfaces', name: 'responsive-surfaces', commitAt: .75, createSurfaces: create }
+        const { carousel, host, viewport } = mount(280, 5, {
+          transition, transitionDuration: 200, breakpoints: { 500: { slidesPerView: 2.8 } },
+        })
+        viewport.ownerDocument = document
+        try {
+          const events = []
+          carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+          carousel.on('slide:change', ({ index, prevIndex }) => events.push(['change', prevIndex, index]))
+          carousel.on('motion:idle', ({ index, reason }) => events.push(['idle', index, reason]))
+          carousel.goTo(target)
+          frame(elapsed)
+          assert.equal(carousel.getIndex(), current, 'position at the transition phase before resize')
+          assert.equal(viewport.querySelector('.carousel__transition') !== null, true)
+          host.width = 560
+          matches = true
+          const media = () => { for (const listener of [...mediaListeners]) listener({ matches }) }
+          const observer = () => { ResizeObserver.flush(); frame(16) }
+          if (order === 'media-first') { media(); observer() }
+          else { observer(); media() }
+          assert.equal(carousel.getIndex(), expected, kind + ':' + order)
+          assert.ok(Math.abs(carousel.getRenderState().position - position) < 1e-8)
+          assert.equal(carousel.getRenderState().phase, 'idle')
+          assert.equal(viewport.querySelector('.carousel__transition'), null)
+          assert.equal(destroyed, 1)
+          const rendered = frames.length
+          frame(300)
+          await Promise.resolve()
+          assert.equal(frames.length, rendered, 'retired transition rendered again')
+          assert.deepEqual(events, [['end', expected], ['change', 0, expected], ['idle', expected, 'complete']])
+        } finally { carousel.destroy() }
+      } finally { window.matchMedia = matchMedia }
+    })
+  }
+}
+
+
+test('decorative transition cleanup can supersede breakpoint settlement with an explicit update', async () => {
+  const matchMedia = window.matchMedia
+  let matches = false
+  const listeners = new Set()
+  window.matchMedia = query => query.includes('min-width') ? {
+    get matches() { return matches },
+    addEventListener(type, cb) { if (type === 'change') listeners.add(cb) },
+    removeEventListener(type, cb) { if (type === 'change') listeners.delete(cb) },
+  } : { matches: false, addEventListener() {}, removeEventListener() {} }
+
+  let carousel, destroyed = 0
+  try {
+    const mounted = mount(280, 5, {
+      transitionDuration: 200, breakpoints: { 500: { slidesPerView: 2.8 } },
+      transition: { name: 'responsive-cleanup', create() {
+        return { render() {}, destroy() { destroyed++; carousel.update({ gap: 12 }) } }
+      } },
+    })
+    carousel = mounted.carousel
+    const events = []
+    carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+    carousel.on('slide:change', ({ index }) => events.push(['change', index]))
+    carousel.on('motion:idle', ({ index, reason }) => events.push(['idle', index, reason]))
+    carousel.goTo(2)
+    frame(50)
+    assert.equal(carousel.getIndex(), 0)
+    mounted.host.width = 560
+    matches = true
+    for (const listener of [...listeners]) listener({ matches })
+    ResizeObserver.flush()
+    frame(16)
+    frame(300)
+    await Promise.resolve()
+    assert.equal(carousel.getIndex(), 0, 'cleanup update owns cancellation at the rendered index')
+    assert.equal(carousel.getRenderState().position, 0)
+    assert.equal(mounted.host.children[0].style['--carousel-gap'], '12px')
+    assert.equal(destroyed, 1)
+    assert.deepEqual(events, [['idle', 0, 'cancel']])
+  } finally { carousel?.destroy(); window.matchMedia = matchMedia }
+})
+
+
+for (const scenario of [
+  { geometry: true, order: 'observer-first', snapBack: false, expected: 2 },
+  { geometry: true, order: 'media-first', snapBack: false, expected: 2 },
+  { geometry: true, order: 'media-first', snapBack: false, expected: 2, limit: true },
+  { geometry: false, order: 'media-first', snapBack: false, expected: 0 },
+  { geometry: true, order: 'media-first', snapBack: true, expected: 0 },
+]) {
+  const { geometry, order, snapBack, expected, limit = false } = scenario
+  test(`responsive physical navigation settles only the promised destination: geometry ${geometry}, ${order}, snapback ${snapBack}, limit ${limit}`, async () => {
+    const original = window.matchMedia
+    let matches = false
+    const listeners = new Set()
+    window.matchMedia = query => query.includes('min-width') ? {
+      get matches() { return matches },
+      addEventListener(type, cb) { if (type === 'change') listeners.add(cb) },
+      removeEventListener(type, cb) { if (type === 'change') listeners.delete(cb) },
+    } : { matches: false, addEventListener() {}, removeEventListener() {} }
+
+    const probe = { name: 'geometry-resize-probe', install(ctx) { this.ctx = ctx } }
+    try {
+      const { carousel, host } = mount(280, 5, {
+        transition: 'slide', transitionDuration: 200, breakpoints: { 500: { slidesPerView: 2.8 } },
+        plugins: [probe],
+        ...(geometry ? { geometry: { name: 'unequal-widths', measure({ viewportSize, slidesPerView }) {
+          let offset = 0
+          const slides = [.8, .9, 1.1, .7, .9].map(ratio => {
+            const size = ratio * viewportSize
+            const slide = { offset, size }
+            offset += size
+            return slide
+          })
+          return { slides, ...(limit && slidesPerView > 1 ? { maxPosition: viewportSize } : {}) }
+        } } } : {}),
+      })
+      try {
+        const events = []
+        carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+        carousel.on('slide:change', ({ index, prevIndex }) => events.push(['change', prevIndex, index]))
+        carousel.on('motion:idle', ({ index, reason }) => events.push(['idle', index, reason]))
+        if (snapBack) { probe.ctx.setPositionDrag(80); probe.ctx.snapBack(0) }
+        else carousel.goTo(limit ? 4 : 2)
+        frame(limit ? 5 : 10)
+        assert.equal(carousel.getIndex(), 0)
+        host.width = 560
+        matches = true
+        const media = () => { for (const listener of [...listeners]) listener({ matches }) }
+        const observer = () => { ResizeObserver.flush(); frame(16) }
+        if (order === 'media-first') { media(); observer() }
+        else { observer(); media() }
+        frame(300)
+        await Promise.resolve()
+        assert.equal(carousel.getIndex(), expected)
+        assert.ok(Math.abs(carousel.getRenderState().position - (expected === 2 ? (limit ? 560 : 952) : 0)) < 1e-8)
+        assert.deepEqual(events, expected === 2
+          ? [['end', 2], ['change', 0, 2], ['idle', 2, 'complete']]
+          : [['idle', 0, 'cancel']])
+      } finally { carousel.destroy() }
+    } finally { window.matchMedia = original }
+  })
+}
+
+test('horizontal fade freezes the native fractional CSS height and restores authored sizing', () => {
+  for (const [height, layoutBox, expected] of [
+    ['100.25px', true, '100.25px'],
+    ['93.375px', true, '93.375px'],
+    ['0px', true, '0px'],
+    ['auto', true, '100px'],
+    ['50%', true, '100px'],
+    ['Infinitypx', true, '100px'],
+    ['-1px', true, '100px'],
+    ['100.25px', false, '100px'],
+  ]) {
+    const { carousel, track } = mount(300, 3, { transition: 'fade', transitionDuration: 100 })
+    const authoredHeight = 'auto'
+    track.style.height = authoredHeight
+    Object.defineProperty(track, 'offsetHeight', { value: 100 })
+    track.getClientRects = () => layoutBox ? [{}] : []
+    let reads = 0
+    track.ownerDocument = { defaultView: { getComputedStyle(element) {
+      assert.equal(element, track)
+      reads++
+      return { height }
+    } } }
+    try {
+      carousel.next()
+      assert.equal(track.style.height, expected, height + ' layout=' + layoutBox)
+      assert.equal(reads, layoutBox ? 1 : 0)
+      frame(120)
+      assert.equal(track.style.height, authoredHeight)
+      assert.equal(carousel.getIndex(), 1)
+      carousel.prev()
+      assert.equal(track.style.height, expected)
+      carousel.goTo(2) // Supersede the fade; the replacement restores the original sizing.
+      frame(120)
+      assert.equal(track.style.height, authoredHeight)
+      assert.equal(carousel.getIndex(), 2)
+      carousel.prev()
+      carousel.update({ gap: 1 }) // Rebuilding finite layout owns its normal height reset.
+      assert.equal(track.style.height, '')
+      assert.equal(carousel.getRenderState().phase, 'idle')
+    } finally { carousel.destroy() }
+  }
+})
+
+test('vertical fade still freezes the measured viewport without querying horizontal CSSOM', () => {
+  const { carousel, track } = mount(300, 3, { orientation: 'vertical', viewportHeight: 140,
+    transition: 'fade', transitionDuration: 100 })
+  const measuredHeight = track.style.height
+  assert.equal(measuredHeight, '20px') // The controlled Element reports offsetHeight=20.
+  track.getClientRects = () => [{}]
+  track.ownerDocument = { defaultView: { getComputedStyle() { throw new Error('unexpected horizontal CSSOM') } } }
+  try {
+    carousel.next()
+    assert.equal(track.style.height, measuredHeight)
+    frame(120)
+    assert.equal(track.style.height, measuredHeight)
+    assert.equal(carousel.getIndex(), 1)
+  } finally { carousel.destroy() }
+})
+
+test('retiring arrows cannot remove replacement hover policy during synchronous button cleanup', () => {
+  for (const priorHide of [false, true]) for (const replacementHide of [false, true]) {
+    for (const direction of ['prev', 'next']) {
+      const prior = createArrows({ hideOnIdle: priorHide, hideOnEdge: false,
+        prevHTML: direction === 'prev' ? '<replacement-arrow></replacement-arrow>' : 'Previous',
+        nextHTML: direction === 'next' ? '<replacement-arrow></replacement-arrow>' : 'Next' })
+      const { carousel, viewport } = mount(300, 3, { plugins: [prior], transitionDuration: 0 })
+      const removed = viewport.querySelector('.carousel__arrow--' + direction)
+      const oldButtons = viewport.children.slice(1)
+      const originalRemove = removed.remove.bind(removed)
+      const replacement = createArrows({ hideOnIdle: replacementHide, hideOnEdge: false,
+        prevHTML: 'Previous', nextHTML: 'Next' })
+      let disconnected = 0
+      removed.remove = () => {
+        originalRemove()
+        if (++disconnected === 1) carousel.use(replacement)
+      }
+      try {
+        assert.equal(carousel.unuse('arrows'), true)
+        assert.equal(disconnected, 1)
+        assert.equal(carousel.getPlugin('arrows'), replacement)
+        assert.equal(viewport.classList.contains('carousel__viewport--arrows-on-hover'), replacementHide,
+          JSON.stringify({ priorHide, replacementHide, direction }))
+        assert.ok(oldButtons.every(button => button.parentNode === null))
+        assert.equal(viewport.children.length, 3)
+        viewport.querySelector('.carousel__arrow--next').dispatchEvent({ type: 'click' })
+        assert.equal(carousel.getIndex(), 1)
+        assert.equal(carousel.unuse('arrows'), true)
+        assert.equal(viewport.classList.contains('carousel__viewport--arrows-on-hover'), false)
+        assert.equal(viewport.children.length, 1)
+      } finally { carousel.destroy() }
+    }
+  }
+})
+
+test('fade owns inherited pointer targeting only during transparent endpoint frames', () => {
+  const { carousel } = mount(300, 2, { transition: 'fade', transitionDuration: 100 })
+  const slides = carousel.getSlideElements()
+  const pointer = () => slides.map(slide => slide.style.getPropertyValue('pointer-events'))
+  slides[1].style.setProperty('pointer-events', 'auto')
+  const finals = []
+  carousel.on('render', state => {
+    if (state.phase === 'animation' && state.transitionProgress === 1) finals.push(pointer())
+  })
+  try {
+    carousel.next()
+    assert.deepEqual(pointer(), ['', 'none'])
+    frame(20)
+    assert.deepEqual(pointer(), ['', 'auto'])
+    frame(100)
+    assert.deepEqual(finals, [['none', 'auto']])
+    assert.deepEqual(pointer(), ['', 'auto'])
+    carousel.prev()
+    assert.deepEqual(pointer(), ['none', 'auto'])
+    carousel.update({ gap: 8 })
+    assert.deepEqual(pointer(), ['', 'auto'])
+  } finally { carousel.destroy() }
+})
+
+test('built-in focus effect skips a nested carousel direct child without losing owned effects', async () => {
+  const { createFocusEffect } = await import('../src/index.js')
+  const { carousel, track } = mount(300, 3, { transitionDuration: 0 })
+  const cards = track.children.map(slide => slide.appendChild(new Element('article')))
+  cards[0].style.setProperty('opacity', '0.25')
+  const nested = new Carousel(carousel.getSlideElement(0), [{ content: 'nested A' }, { content: 'nested B' }], {
+    transitionDuration: 0,
+  })
+  const nestedRoot = carousel.getSlideElement(0).querySelector('.carousel')
+  const errors = []
+  const effect = createFocusEffect({ scale: .8, opacity: .5, offset: 16 })
+  carousel.on('effect:error', value => errors.push(value.error.message))
+  try {
+    carousel.use(effect)
+    assert.deepEqual(errors, [])
+    assert.equal(cards[0].style.scale, '1')
+    assert.equal(cards[1].style.scale, '0.8')
+    carousel.next()
+    assert.equal(cards[0].style.opacity, '0.5')
+    assert.equal(cards[1].style.opacity, '1')
+    assert.equal(nestedRoot.style.getPropertyValue('scale'), '')
+    carousel.unuse(effect.name)
+    assert.equal(cards[0].style.opacity, '0.25')
+    assert.equal(nested.getIndex(), 0)
+  } finally { nested.destroy(); carousel.destroy() }
+})
+
+test('unmeasured finite custom geometry retains a logical start until physical bounds exist', () => {
+  const proportional = { name: 'proportional', measure({ viewportSize, count }) {
+    const size = viewportSize / 2
+    return { slides: Array.from({ length: count }, (_, index) => ({ offset: index * size, size })) }
+  } }
+  for (const loop of [false, true]) {
+    for (const startIndex of [3, 4]) {
+      const { host, carousel } = mount(0, 5, {
+        loop, geometry: proportional, slidesPerView: 2, startIndex, transitionDuration: 0,
+      })
+      try {
+        assert.equal(carousel.getNavigationGeometry().viewportSize, 0)
+        assert.equal(carousel.getNavigationGeometry().loopLength, 0)
+        assert.equal(carousel.getIndex(), startIndex)
+        host.width = 300
+        ResizeObserver.flush()
+        frame(16)
+        assert.equal(carousel.getIndex(), loop ? startIndex : Math.min(startIndex, 3))
+      } finally { carousel.destroy() }
+    }
+  }
+
+  const degenerate = { name: 'intentionally-zero', measure({ count }) {
+    return { slides: Array.from({ length: count }, () => ({ offset: 0, size: 0 })) }
+  } }
+  const visible = mount(300, 5, { geometry: degenerate, startIndex: 3 })
+  try { assert.equal(visible.carousel.getIndex(), 0) }
+  finally { visible.carousel.destroy() }
+  const hidden = mount(0, 5, { geometry: degenerate, startIndex: 3 })
+  try {
+    assert.equal(hidden.carousel.getIndex(), 3)
+    hidden.host.width = 300
+    ResizeObserver.flush()
+    frame(16)
+    assert.equal(hidden.carousel.getIndex(), 0)
+  } finally { hidden.carousel.destroy() }
+})
+
+test('idle motion preference changes publish a fresh frame without navigation', async () => {
+  const { createFocusEffect } = await import('../src/index.js')
+  const original = window.matchMedia
+  const listeners = new Set()
+  const preference = {
+    matches: false,
+    addEventListener(name, listener) { if (name === 'change') listeners.add(listener) },
+    removeEventListener(name, listener) { if (name === 'change') listeners.delete(listener) },
+    set(matches) { this.matches = matches; for (const listener of [...listeners]) listener({ matches }) },
+  }
+  window.matchMedia = query => query.includes('prefers-reduced-motion') ? preference : original(query)
+  const { carousel, track } = mount(300, 3, { transitionDuration: 0 })
+  const cards = track.children.map(slide => slide.appendChild(new Element('article')))
+  const effect = createFocusEffect({ scale: .8, opacity: .5, offset: 16 })
+  const frames = [], changes = []
+  try {
+    carousel.use(effect)
+    const previous = carousel.getRenderState()
+    carousel.on('render', frame => frames.push(frame))
+    carousel.on('slide:change', event => changes.push(event))
+    assert.equal(cards[1].style.scale, '0.8')
+    assert.equal(previous.reducedMotion, false)
+    preference.set(true)
+    assert.equal(carousel.getRenderState().reducedMotion, true)
+    assert.equal(previous.reducedMotion, false)
+    assert.equal(frames.length, 1)
+    assert.equal(frames[0], carousel.getRenderState())
+    assert.equal(frames[0].position, previous.position)
+    assert.equal(frames[0].phase, 'idle')
+    assert.equal(cards[1].style.scale, '1')
+    assert.equal(cards[1].style.translate, '0 0px')
+    preference.set(false)
+    assert.equal(carousel.getRenderState().reducedMotion, false)
+    assert.equal(cards[1].style.scale, '0.8')
+    assert.equal(frames.length, 2)
+    assert.deepEqual(changes, [])
+    carousel.destroy()
+    assert.equal(listeners.size, 0)
+    preference.set(true)
+    assert.equal(frames.length, 2)
+  } finally { carousel.destroy(); window.matchMedia = original }
+})
+
+
+test('expanded loop keeps every visible occurrence covered during a partial swipe', () => {
+  const probe = { name: 'probe', install(ctx) { this.ctx = ctx } }
+  const { carousel, host } = mount(1400, 4, {
+    layout: 'expand', expandVisible: 3, expandRatio: 1, expandPeek: 175,
+    loop: true, gap: 0, transitionDuration: 0, plugins: [probe],
+  })
+  try {
+    const originals = carousel.getSlideElements()
+    const cover = phase => {
+      probe.ctx.setPositionDrag(probe.ctx.getStep() * phase)
+      const frame = carousel.getRenderState()
+      const intervals = frame.slides.map(s => [Math.max(0, s.offset), Math.min(frame.viewportSize, s.offset + s.size)])
+        .filter(([start, end]) => end > start).sort((a, b) => a[0] - b[0])
+      let end = 0
+      for (const [left, right] of intervals) {
+        assert.ok(Math.abs(left - end) < 1e-6, `uncovered viewport at ${phase}: ${end} to ${left}`)
+        end = right
+      }
+      assert.ok(Math.abs(end - frame.viewportSize) < 1e-6, `uncovered viewport at ${phase}: ${end} to ${frame.viewportSize}`)
+      assert.deepEqual(carousel.getSlideElements(), originals)
+      assert.ok(frame.slides.filter(s => s.isCopy).every(s => s.element.getAttribute('aria-hidden') === 'true'))
+    }
+    cover(0); cover(.5); cover(.9)
+    host.width = 700
+    ResizeObserver.flush(); frame(16)
+    for (const phase of [0, .1, .5, .9, .99, 1, 3.9]) cover(phase)
+    carousel.update({ layout: 'standard' })
+    assert.deepEqual(carousel.getSlideElements(), originals)
+    assert.equal(carousel.getRenderState().slides.length, 4)
+  } finally { carousel.destroy() }
+})
+
+test('expanded loop prefers a visible original over an entirely offscreen nearest occurrence', () => {
+  const { carousel } = mount(240, 4, {
+    layout: 'expand', expandVisible: 1, expandRatio: 4, expandPeek: 60,
+    loop: true, gap: 0, transitionDuration: 0,
+  })
+  try {
+    const frame = carousel.getRenderState()
+    const original = frame.slides.find(s => s.index === 2 && !s.isCopy)
+    assert.ok(original.visible > 0)
+    assert.ok(Math.abs(frame.slides.reduce((sum, s) => sum + s.visible * s.size, 0) - 240) < 1e-6)
+  } finally { carousel.destroy() }
+})
+
+
+test('expanded loop refreshes its copy capacity only when the measured viewport requires it', () => {
+  const probe = { name: 'probe', install(ctx) { this.ctx = ctx } }
+  const { carousel, host } = mount(1400, 4, {
+    layout: 'expand', expandVisible: 2.4, expandRatio: 2.5, expandPeek: 60,
+    loop: true, gap: 0, transitionDuration: 0, plugins: [probe],
+  })
+  try {
+    const originals = carousel.getSlideElements()
+    const navigation = []
+    carousel.on('slide:change', index => navigation.push(index))
+    assert.equal(carousel.getRenderState().slides.length, 4)
+    host.width = 240
+    ResizeObserver.flush(); frame(16)
+    const firstCopies = carousel.getRenderState().slides.filter(s => s.isCopy).map(s => s.element)
+    assert.equal(firstCopies.length, 4)
+    for (const phase of [0, .1, .5, .9, .99, 1, 3.9]) {
+      probe.ctx.setPositionDrag(probe.ctx.getStep() * phase)
+      const frame = carousel.getRenderState()
+      assert.ok(Math.abs(frame.slides.reduce((sum, s) => sum + s.visible * s.size, 0) - 240) < 1e-6)
+      assert.deepEqual(frame.slides.filter(s => s.isCopy).map(s => s.element), firstCopies)
+    }
+    probe.ctx.setPosition(0)
+    host.width = 250
+    ResizeObserver.flush(); frame(16)
+    assert.deepEqual(carousel.getRenderState().slides.filter(s => s.isCopy).map(s => s.element), firstCopies)
+    host.width = 1400
+    ResizeObserver.flush(); frame(16)
+    assert.equal(carousel.getRenderState().slides.length, 4)
+    assert.deepEqual(carousel.getSlideElements(), originals)
+    assert.deepEqual(navigation, [])
+  } finally { carousel.destroy() }
+})
+
+test('expanded loop does not add an unbounded allocation for extraordinarily dense geometry', () => {
+  const { carousel } = mount(700, 4, {
+    layout: 'expand', expandVisible: 2.5, expandRatio: 1e9, expandPeek: 175,
+    loop: true, gap: 0, transitionDuration: 0,
+  })
+  try {
+    assert.equal(carousel.getRenderState().slides.length, 4)
+    assert.equal(carousel.getSlideElements().length, 4)
+  } finally { carousel.destroy() }
+})
+
+
+test('decorative snapshots restore captured scroll coordinates in one immediate operation', () => {
+  const previous = Element.prototype.scrollTo
+  const scrolls = new Map()
+  Element.prototype.scrollTo = function ({ left, top, behavior }) {
+    scrolls.set(this, { left, top, behavior })
+    if (behavior === 'instant') { this.scrollLeft = left; this.scrollTop = top }
+  }
+  let captured
+  const { carousel, viewport, track } = mount(300, 2, {
+    transitionDuration: 100, transition: { kind: 'surfaces', name: 'scroll-probe', createSurfaces(context) {
+      captured = context; return { render() {} }
+    } },
+  })
+  viewport.ownerDocument = document
+  try {
+    const source = track.children[0]
+    const inner = source.appendChild(new Element('div'))
+    inner.className = 'scrollable'
+    source.scrollLeft = 10; source.scrollTop = 20
+    inner.scrollLeft = -125; inner.scrollTop = 90
+    carousel.next()
+    const copy = captured.from.querySelector('.scrollable')
+    assert.deepEqual(scrolls.get(captured.from), { left: 10, top: 20, behavior: 'instant' })
+    assert.deepEqual(scrolls.get(copy), { left: -125, top: 90, behavior: 'instant' })
+    assert.deepEqual([copy.scrollLeft, copy.scrollTop], [-125, 90])
+    assert.deepEqual([inner.scrollLeft, inner.scrollTop], [-125, 90])
+    assert.equal(captured.from.inert, true)
+  } finally {
+    carousel.destroy()
+    if (previous === undefined) delete Element.prototype.scrollTo
+    else Element.prototype.scrollTo = previous
+  }
+})
+
+
+test('decorative snapshot scroll restoration keeps the coordinate fallback in a partial DOM', () => {
+  let captured
+  const { carousel, viewport, track } = mount(300, 2, {
+    transitionDuration: 100, transition: { kind: 'surfaces', name: 'scroll-fallback', createSurfaces(context) {
+      captured = context; return { render() {} }
+    } },
+  })
+  viewport.ownerDocument = document
+  try {
+    const source = track.children[0]
+    const inner = source.appendChild(new Element('div'))
+    inner.className = 'scrollable'
+    source.scrollLeft = 10; source.scrollTop = 20
+    inner.scrollLeft = -125; inner.scrollTop = 90
+    carousel.next()
+    const copy = captured.from.querySelector('.scrollable')
+    assert.deepEqual([captured.from.scrollLeft, captured.from.scrollTop], [10, 20])
+    assert.deepEqual([copy.scrollLeft, copy.scrollTop], [-125, 90])
+    assert.deepEqual([inner.scrollLeft, inner.scrollTop], [-125, 90])
+  } finally { carousel.destroy() }
+})
+
+
+test('fade retires its transition suppression without overwriting newer authored transition', () => {
+  const { carousel } = mount(300, 2, { transition: 'fade', transitionDuration: 100 })
+  const slide = carousel.getSlideElement(0)
+  try {
+    slide.style.setProperty('transition', 'color 200ms')
+    carousel.next()
+    assert.equal(slide.style.getPropertyValue('transition'), 'none')
+    slide.style.setProperty('transition', 'background-color 300ms')
+    frame(120)
+    assert.equal(slide.style.getPropertyValue('transition'), 'background-color 300ms')
+    carousel.prev()
+    assert.equal(slide.style.getPropertyValue('transition'), 'none')
+    carousel.update({ gap: 8 })
+    assert.equal(slide.style.getPropertyValue('transition'), 'background-color 300ms')
+  } finally { carousel.destroy() }
+})
+
+
+for (const kind of ['cover', 'surfaces']) {
+  test(`an active ${kind} transition reports its captured name when cleanup changes the definition`, () => {
+    for (const stage of ['initial', 'render', 'destroy', 'cancel']) {
+      const primary = new Error('primary ' + stage)
+      let readable = true, armed = true, cleaned = 0
+      const fail = () => { readable = false; throw primary }
+      const create = () => ({
+        render(progress) {
+          if (armed && (stage === 'initial' && progress === 0 || stage === 'render' && progress > 0)) fail()
+        },
+        destroy() {
+          cleaned++
+          if (armed && ['destroy', 'cancel'].includes(stage)) fail()
+        },
+      })
+      const transition = { kind, get name() {
+        if (!readable) throw new Error('secondary name access')
+        return 'active-' + kind
+      }, ...(kind === 'cover' ? { create } : { createSurfaces: create }) }
+      const { carousel, viewport } = mount(300, 3, { loop: true, transition, transitionDuration: 100 })
+      viewport.ownerDocument = document
+      const { events, errors } = observeTransitionLifecycle(carousel)
+      try {
+        assert.doesNotThrow(() => carousel.next())
+        if (stage === 'cancel') {
+          frame(20)
+          assert.doesNotThrow(() => carousel.update({ gap: 8, transition: 'slide', transitionDuration: 0 }))
+        } else if (stage !== 'initial') assert.doesNotThrow(() => frame(stage === 'render' ? 20 : 120))
+        assert.deepEqual(errors, [primary], stage)
+        assert.deepEqual(events, stage === 'cancel'
+          ? ['start:1', 'error:active-' + kind]
+          : ['start:1', 'error:active-' + kind, 'end:1', 'change:0:1'], stage)
+        assert.equal(viewport.querySelector('.carousel__transition'), null)
+        assert.equal(carousel.getRenderState().phase, 'idle', stage)
+        assert.equal(carousel.getIndex(), stage === 'cancel' ? 0 : 1, stage)
+        assert.equal(cleaned, 1, stage)
+        readable = true; armed = false
+        carousel.next()
+        frame(120)
+        assert.equal(carousel.getIndex(), stage === 'cancel' ? 1 : 2, stage)
+      } finally { readable = true; armed = false; carousel.destroy() }
+    }
+  })
+}
+
+
+for (const kind of ['cover', 'surfaces']) {
+  test(`destroy retires an active ${kind} transition despite a failing error reporter`, async () => {
+    const original = console.error
+    const primary = new Error('ordinary transition cleanup failure')
+    const secondary = new Error('application logger failure')
+    const cases = []
+    try {
+      for (const logger of ['normal', 'throws', 'thenable']) {
+        const reports = []
+        let transitionCleanup = 0, pluginCleanup = 0, destroyEvents = 0, adopted = 0
+        const create = () => ({
+          render() {},
+          destroy() { transitionCleanup++; throw primary },
+        })
+        const plugin = { name: 'observed-owner', install() {}, destroy() { pluginCleanup++ } }
+        const observers = ResizeObserver.instances.size
+        const { carousel, host, viewport } = mount(300, 3, {
+          transitionDuration: 100, plugins: [plugin],
+          transition: { kind, name: 'retiring', ...(kind === 'cover' ? { create } : { createSurfaces: create }) },
+        })
+        viewport.ownerDocument = document
+        carousel.on('destroy', () => destroyEvents++)
+        carousel.next()
+        assert.equal(carousel.getRenderState().phase, 'animation')
+        console.error = function (message, error) {
+          reports.push([message, error, this === console])
+          if (logger === 'throws') throw secondary
+          if (logger === 'thenable') return { then(_, reject) { adopted++; reject(secondary) } }
+        }
+        let thrown = null
+        try { carousel.destroy() } catch (error) { thrown = error }
+        carousel.destroy()
+        await new Promise(resolve => setImmediate(resolve))
+        cases.push({ logger, thrown, transitionCleanup, pluginCleanup, destroyEvents, adopted,
+          retired: host.children.length === 0,
+          observers: ResizeObserver.instances.size === observers,
+          reported: reports.length === 1 && reports[0][0] === 'Carousel: transition "retiring" failed' &&
+            reports[0][1] === primary && reports[0][2],
+        })
+      }
+    } finally { console.error = original }
+    assert.deepEqual(cases, ['normal', 'throws', 'thenable'].map(logger => ({
+      logger, thrown: null, transitionCleanup: 1, pluginCleanup: 1, destroyEvents: 1,
+      adopted: logger === 'thenable' ? 1 : 0, retired: true, observers: true, reported: true,
+    })))
+  })
+}

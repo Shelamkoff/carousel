@@ -1,3 +1,16 @@
+import { isValueControl } from '../dom.js'
+
+/** A native scrolling descendant owns arrows only on its scrollable axis. */
+function ownsArrowScroll(element, vertical) {
+  const hasOverflow = vertical ? element?.scrollHeight > element?.clientHeight
+    : element?.scrollWidth > element?.clientWidth
+  if (!hasOverflow) return false
+  const style = element.ownerDocument?.defaultView?.getComputedStyle?.(element)
+  const overflow = vertical ? style?.overflowY : style?.overflowX
+  // Native ownership does not depend on direction or the current scroll edge.
+  return overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay'
+}
+
 /**
  * Keyboard plugin — arrow key navigation.
  *
@@ -11,6 +24,9 @@ export function createKeyboard(options = {}) {
   let target = null
   let ownerDocument = null
   let previousTabindex = null
+  let pathRoot = null
+  const localPaths = new WeakMap()
+  const rememberPath = event => localPaths.set(event, event.composedPath())
 
   const scope = options.scope ?? 'container'
   if (scope !== 'container' && scope !== 'document') {
@@ -28,12 +44,15 @@ export function createKeyboard(options = {}) {
         // Let nested widgets and browser/application shortcuts own their keys.
         if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229) return
         const root = context.getRoot()
-        let path = e.composedPath?.() ?? []
+        let path = localPaths.get(e) ?? e.composedPath?.() ?? []
         if (scope === 'document') {
           const tree = root?.getRootNode?.()
           const focused = tree?.activeElement ?? ownerDocument.activeElement
           if (focused && focused !== ownerDocument.body && root) {
-            if (!root.contains(focused)) return
+            // Slotted light-DOM controls are rendered inside the carousel,
+            // but are not DOM descendants of its shadow-tree root.
+            const boundary = path.indexOf(root)
+            if (!root.contains(focused) && !(boundary >= 0 && path.slice(0, boundary).includes(focused))) return
             // A closed ancestor can hide the entire carousel from the
             // document's event path, including any nested open shadow roots.
             if (tree?.host && !path.includes(root)) {
@@ -48,18 +67,23 @@ export function createKeyboard(options = {}) {
           }
         }
 
+        const vertical = context.options?.orientation === 'vertical'
+        const sameAxisArrow = vertical ? e.key === 'ArrowUp' || e.key === 'ArrowDown'
+          : e.key === 'ArrowLeft' || e.key === 'ArrowRight'
+        // In document scope, body-focused keyboard navigation is intentional.
+        // Only a scroll region in a composed path belonging to this carousel
+        // can take over one of its axis arrows.
+        const localArrow = sameAxisArrow && !!root && path.includes(root)
         for (const node of path.length ? path : [e.target]) {
           const element = /** @type {HTMLElement} */ (node)
-          const tag = element?.tagName
-          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element?.isContentEditable) return
-          if ((tag === 'VIDEO' || tag === 'AUDIO') && /** @type {HTMLMediaElement} */ (element).controls) return
+          if (isValueControl(element)) return
           if (node === root) break
+          if (localArrow && ownsArrowScroll(element, vertical)) return
           // A nested carousel owns its keys even when its orthogonal axis
           // leaves a particular arrow key available for native page scrolling.
           if (element?.classList?.contains?.('carousel')) return
         }
 
-        const vertical = context.options?.orientation === 'vertical'
         if (e.key === (vertical ? 'ArrowUp' : 'ArrowLeft')) {
           e.preventDefault()
           context.prev()
@@ -83,12 +107,21 @@ export function createKeyboard(options = {}) {
         }
       } else {
         target = ownerDocument
+        const root = context.getRoot()
+        if (root?.getRootNode?.().host) {
+          // Read the path while the closed tree is still visible. The
+          // document listener retains final say after normal propagation.
+          pathRoot = root
+          pathRoot.addEventListener('keydown', rememberPath, true)
+        }
       }
 
       target?.addEventListener('keydown', handler)
     },
 
     destroy() {
+      pathRoot?.removeEventListener('keydown', rememberPath, true)
+      pathRoot = null
       if (target && handler) {
         target.removeEventListener('keydown', handler)
       }

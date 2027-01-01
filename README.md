@@ -124,7 +124,7 @@ carousel.addSlide({ id: 'clock', content: renderClock })
 
 Cleanup runs exactly once while the owned element is still attached, before replacement, explicit refresh, removal or carousel destruction. Moving a slide and keyed reconciliation with the same content reference retain its resource. Inert loop copies and transition snapshots do not create additional content owners or call the factory again. A factory-created root element may belong to only one active slide owner, including across carousels; create a fresh element for each factory call.
 
-Short-loop replicas and surface transitions use inert decorative snapshots. Snapshot construction does not instantiate custom elements or embedded documents: custom elements become ordinary styled elements with safe light-DOM content, customized built-ins lose their `is` attribute, and iframe/object/embed/script content becomes decorative boxes. Video/audio do not play in a snapshot; ordinary form state, canvas pixels and images are copied, and local IDs/references are namespaced. Shadow DOM and pixels inside an embedded application cannot be reproduced. Snapshots refresh through the existing slide render/refresh/rebuild lifecycle; they do not mirror arbitrary application mutations continuously. The original retains the single live browser/application instance. Use finite navigation or enough loop originals when every visible representation must remain a live interactive application.
+Short-loop replicas and surface transitions use inert decorative snapshots. Snapshot construction does not instantiate custom elements or embedded documents: custom elements become ordinary styled elements with safe light-DOM content, customized built-ins lose their `is` attribute, and iframe/object/embed/script content becomes decorative boxes. Video/audio do not play in a snapshot; ordinary form state, canvas pixels and images are copied, and local IDs/references are namespaced. Generated IDs are opaque: separate module copies use their own namespaces, and existing IDs in the source tree and document are checked at capture time. This also supports separately constructed detached hosts; avoid introducing duplicate IDs afterward. Captured scroll positions are restored immediately on both axes rather than inheriting smooth scrolling. A decoded picture with an unambiguously identifiable ordinary source candidate retains the selected image resource, density and source dimensions; unloaded, malformed or ambiguous candidate sets keep native selection behavior. Shadow DOM and pixels inside an embedded application cannot be reproduced. Snapshots refresh through the existing slide render/refresh/rebuild lifecycle; they do not mirror arbitrary application mutations continuously. The original retains the single live browser/application instance. Use finite navigation or enough loop originals when every visible representation must remain a live interactive application.
 
 Factories and cleanup hooks are synchronous. Promise results are rejected through `slide:error`. If a factory synchronously changes the carousel before returning, its obsolete result is disposed without being attached. A factory that throws before returning its cleanup hook must release resources it already acquired.
 
@@ -151,6 +151,8 @@ Factories and cleanup hooks are synchronous. Promise results are rejected throug
 | `plugins` | `CarouselPlugin[]` | `[]` | Plugins installed during construction. |
 
 Breakpoint values override base options. Breakpoint changes, collection mutations and `update(options)` reuse the DOM of unaffected slides. Call `refresh(index)` to rerender one slide or `refresh()` to rerender the collection. Navigation completes immediately when the user prefers reduced motion (`prefers-reduced-motion: reduce`).
+
+Partial `update(options)` captures enumerable option and supplied breakpoint-record values before merging with the current configuration. Nested application updates keep omitted values, and an update whose option accessor destroys the carousel does not revive it.
 
 ```js
 const carousel = new Carousel('#gallery', slides, {
@@ -179,7 +181,7 @@ const gallery = new Carousel('#gallery', slides, {
 gallery.update({ slidesPerView: 2.25 })
 ```
 
-Vertical mode uses Up/Down keys, vertical dragging and top/bottom arrows. Cross-axis touch scrolling and pinch zoom remain available. A vertical gallery needs a bounded viewport: use `viewportHeight`, or omit it and set `--carousel-vertical-height: clamp(280px, 60vh, 520px)` on the host. The CSS fallback is `400px`. Horizontal mode keeps its content-driven height. Both options can be changed through `update()` or breakpoints; breakpoint thresholds still refer to window width. All transition presets work with either orientation; mask designs such as `stairs-horizontal` retain their own visual direction.
+Vertical mode uses Up/Down keys, vertical dragging and top/bottom arrows. Cross-axis touch scrolling and pinch zoom remain available. A vertical gallery needs a bounded viewport: use `viewportHeight`, or omit it and set `--carousel-vertical-height: clamp(280px, 60vh, 520px)` on the host. The CSS fallback is `400px`. Horizontal mode keeps its content-driven height. Both options can be changed through `update()` or breakpoints; breakpoint thresholds still refer to window width. Physical navigation uses the fractional untransformed viewport border box in CSS pixels. Observed fractional cross-axis width changes also invalidate vertical layouts. All transition presets work with either orientation; mask designs such as `stairs-horizontal` retain their own visual direction.
 
 [Try fractional slides, vertical navigation and themed controls](https://shelamkoff.github.io/carousel/?orientation=vertical&slidesPerView=1.15#gallery-example).
 
@@ -206,6 +208,8 @@ const carousel = new Carousel('#stories', storySlides, {
 ```
 
 The layout keeps `slidesPerView: 1` so finite navigation, swipes, dots and the counter still refer to individual cards. Use `expandVisible` to set the visual preview count. `expandRatio` and `expandVisible` must be at least 1; `expandPeek` must be non-negative. `fade` cannot be combined with the expanding layout; positional `slide` and decorative cover presets are supported. Both orientations, responsive breakpoints, updates, short loops and reduced motion are supported. Set height with `--carousel-expand-height` in horizontal mode, and use `viewportHeight` for vertical mode. CSS theme tokens include `--carousel-expand-radius`, `--carousel-expand-inset`, `--carousel-expand-badge-bg`, `--carousel-expand-card-bg`, and `--carousel-expand-scrim`.
+
+Short expanding loops reserve enough inert decorative copies for both partially visible edges throughout a swipe and update that capacity when measured layout changes, without remounting original card content. The closest visible occurrence retains the live card. For extraordinarily dense geometry that would require more than 256 additional copies beyond the ordinary short-loop budget, the existing budget is retained; seamless coverage is not guaranteed in that extreme case.
 
 [Try expanding cards in the live demo](https://shelamkoff.github.io/carousel/#expand-example).
 
@@ -257,6 +261,8 @@ scroll.stop() // Keep the current position.
 scroll.start()
 scroll.update({ speed: 80, direction: 'backward' })
 ```
+
+Autoplay and continuous scrolling track touch, pen contact and primary mouse button presses. Both plugins ignore `pointerdown` events canceled by an earlier listener.
 
 `forward` moves the gallery left in horizontal mode and up in vertical mode; `backward` moves it right/down. A loop moves continuously across its boundary. Finite navigation stops at the edge without wrapping; reversing direction resumes requested scrolling. Hover, focus, held pointers, a hidden tab and an active navigation transition suspend movement. After a gesture or navigation it resumes by default; `pauseOnInteraction: true` requires an explicit restart. Reduced-motion preferences pause scrolling by default, including explicit `start()` calls.
 
@@ -339,7 +345,7 @@ carousel.on('transition:error', ({ name, error }) => console.error(name, error))
 
 `create()` and `render()` are synchronous. Progress runs from `0` to `1`: the layer must be clear at both ends and fully cover the viewport at `0.5`. Carousel renders that exact boundary before switching slides, even if a frame is delayed. It owns the clock, duration, reduced motion, interruption and events. Reduced motion or a zero duration skips factory creation and completes navigation immediately. On viewport resize the pending destination is settled and the effect is removed.
 
-An optional `destroy()` releases resources created outside the layer, such as observers or third-party instances; the layer itself is removed automatically. Cleanup also runs on cancellation, failure, and if a factory synchronously updates or destroys the carousel before returning. A throwing factory must release any external resources it allocated before it could return a cleanup hook. Errors are reported through `transition:error`; setup/render failures settle the current destination immediately. A callback that has already updated or destroyed the carousel takes precedence, so obsolete work never completes afterward. Definitions and their renderers are trusted application code, like slide factories and plugins.
+An optional `destroy()` releases resources created outside the layer, such as observers or third-party instances; the layer itself is removed automatically. Cleanup also runs on cancellation, failure, and if a factory synchronously updates or destroys the carousel before returning. A throwing factory must release any external resources it allocated before it could return a cleanup hook. Errors are reported through `transition:error`; setup/render failures (including definition accessors and owner construction) settle the current destination immediately. If failed setup does not provide a readable name, the error is attributed to `custom`. After the layer is created, renderer and cleanup errors use that owner’s captured name rather than rereading the mutable definition. A callback that has already updated or destroyed the carousel takes precedence, so obsolete work never completes afterward. Definitions and their renderers are trusted application code, like slide factories and plugins.
 
 ### Transitions between slide surfaces
 
@@ -367,9 +373,9 @@ const surfaceFade = {
 carousel.update({ transition: surfaceFade })
 ```
 
-`createSurfaces(context)` receives a frozen context with `container`, `from`, `to`, `fromIndex`, `toIndex`, `direction`, `orientation` and `viewportSize`. Each call owns fresh surfaces and a fresh renderer. Work inside these supplied surfaces; the core keeps the live slides attached and temporarily hides their track. Surface transitions share duration, cancellation, errors, cleanup and reduced-motion behavior with cover transitions.
+`createSurfaces(context)` receives a frozen context with `container`, `from`, `to`, `fromIndex`, `toIndex`, `direction`, `orientation` and `viewportSize`. Each call owns fresh surfaces and a fresh renderer. Work inside these supplied surfaces; the core keeps the live slides attached and temporarily hides their track. A pointer-enabled viewport also prevents native hits on the hidden original slides, even when their descendants explicitly enable pointer events. The live keyboard focus and author styles are retained, and viewport gestures and carousel controls remain available. Surface transitions share duration, cancellation, errors, cleanup and reduced-motion behavior with cover transitions.
 
-`commitAt` is a finite value in `0…1`, defaulting to `1`. The core renders that exact boundary and commits the logical destination there; there is no required opaque midpoint. Both factories accept optional `name` and `commitAt`; page turn also accepts a positive finite `perspective` in pixels, defaulting to `1200`.
+`commitAt` is a finite value in `0…1`, defaulting to `1`. The core renders that exact boundary and commits the logical destination there; there is no required opaque midpoint. Both factories accept optional `name` and `commitAt`; page turn also accepts a positive finite `perspective` in pixels, defaulting to `1200`. Each factory reads the options it uses once when creating the definition, rather than re-reading them during navigation.
 
 These are DOM snapshots of two logical slides, not a bitmap of the full multi-slide viewport. Form values and canvas pixels are copied where available, while original form state and listeners stay on their live nodes. Media playback does not transfer to a snapshot; embedded frames are represented by placeholders. Choose a cover transition when the entire live viewport should remain the visual subject of the effect.
 
@@ -408,6 +414,8 @@ carousel.updateSlide(0, { meta: { wide: true } })
 | `loopLength?` | Defaults to the greatest slide end plus `gap`. Must contain every slide and be greater than the last snap for nonzero geometry. Empty or repeated-zero geometry has a zero cycle. |
 | `maxPosition?` | Finite non-negative bound no greater than the last snap. Defaults to `min(lastSnap, max(0, greatestSlideEnd - viewportSize))`; the final finite destination may be clipped to it. |
 
+A finite carousel constructed in a hidden or detached container with a valid all-zero custom measurement keeps its logical `startIndex` until physical bounds become available. On the first usable measurement it clamps to the actual last destination, including an intentionally zero geometry in a measurable viewport.
+
 The resulting model drives navigation, drag resistance, snap-back, page targets and loop positioning. `getNavigationGeometry()` returns its immutable snapshot: `slides`, `snapPoints`, `bounds`, `maxPosition`, `lastIndex` and `loopLength`, plus `indexToPosition()`, `positionToIndex()`, `logicalPosition()`, `normalize()`, `shortestDelta()`, `directedDelta()`, `progress()` and numeric `getSlots()`. Pass `true` as the loop argument when resolving loop positions. `logicalPosition()` interpolates between physical snaps, so effects can use continuous logical progress with unequal slide sizes. The model's `step` and `slideSize` describe the canonical uniform fallback; use its methods for custom geometry rather than multiplying an index by `step`.
 
 With custom geometry, `slidesPerScroll: 'auto'` resolves the nearest snap one physical viewport away, advancing to the next slide when a single large card would otherwise keep the same target. Numeric `slidesPerScroll` values remain logical index steps. Arrows, pagination, autoplay and swipe use the same resolved targets.
@@ -439,6 +447,8 @@ Return one `{ offset, size, progress? }` record for **every input slot, in the s
 The layout changes presentation using the measured navigation geometry. Optional positive `visibleSlides` requests enough visual coverage for short loops without changing logical page size or navigation targets. Use `geometry` to change physical snap distances and bounds, and `slidesPerScroll` to choose the logical navigation step. Definitions can be used at construction, in `update()` and in breakpoints. The built-in `fade` requires `layout: 'standard'`; it crossfades when logical `slidesPerView <= 1`, while larger logical views use positional movement.
 
 An invalid return or throwing callback emits `layout:error` and uses the unmodified measured slots until the next rebuild. The whole return is validated before any geometry is applied. Treat the callback as a pure calculation: avoid layout reads, asynchronous work and DOM changes inside it.
+
+Horizontal absolute layouts measure the fractional slide border-box height in CSS pixels, independent of visual transforms. For horizontal custom layouts in loop mode, the content-driven track height includes originals and positive-sized visual copies that have intersected the viewport at least once in the current layout generation. Their measured heights continue to participate until the copy/layout rebuild, so passing a copy out of view does not by itself shrink the track. Content resize can shrink or grow it. Never-visible and zero-width copies do not inflate the height; standard and vertical layouts keep their existing sizing rules.
 
 ### Effects on slide contents
 
@@ -473,9 +483,11 @@ carousel.unuse(captionEffect.name) // name is 'effect:caption'
 
 An effect is a regular removable plugin. `create()` receives the carousel `root`, `viewport` and managed `setStyle(element, property, value)`. Return a synchronous `render(frame)` and optional `destroy()`. Rendering runs initially and on core updates, including navigation, dragging, resizing, lazy rendering and collection changes. It does not poll while idle.
 
-Use `setStyle` with CSS property names such as `'opacity'`, `'translate'` or `'--caption-focus'`. A `null` element is ignored; a `null` value releases that property. Ordinary CSS properties can be applied to owned content descendants. Core positioning elements—the root, viewport, track and slide wrappers—accept only CSS custom properties. Nested carousels and unrelated page elements are outside the effect's scope. Managed styles restore during rebuild, removal or failure; other active effect owners and newer application writes are preserved. Release properties from targets your effect stops using.
+Use `setStyle` with CSS property names such as `'opacity'`, `'translate'` or `'--caption-focus'`. A `null` element is ignored; a `null` value releases that property. Ordinary CSS properties can be applied to owned content descendants. Core positioning elements—the root, viewport, track and slide wrappers—accept only CSS custom properties. Nested carousels and unrelated page elements are outside the effect's scope. Managed styles restore during rebuild, removal or failure; other active effect owners and newer application writes are preserved. Release properties from targets your effect stops using. Shorthands with independently readable CSSOM values share ownership with their longhands. If the browser retains a shorthand atomically (for example, a pending `var()` substitution), or an empty string removes a shorthand, avoid composing that write with overlapping longhand effects.
 
-`createFocusEffect()` is a ready-made example of this contract: inactive `scale` defaults to `0.9`, `opacity` to `0.6`, and cross-axis `offset` to `0`. Scale and opacity must be within `0…1`. Without `selector`, it targets each slide's direct children. An optional `name` permits several independently removable focus effects. Reduced motion disables its scale and displacement; custom effects should also check `frame.reducedMotion` for their own motion.
+Changes to the owning window’s reduced-motion preference publish a fresh render snapshot even while idle, without changing the slide index, position or layout. Effects can therefore adapt immediately; the configured duration policy still governs new navigation commands.
+
+`createFocusEffect()` is a ready-made example of this contract: inactive `scale` defaults to `0.9`, `opacity` to `0.6`, and cross-axis `offset` to `0`. Scale and opacity must be within `0…1`. Without `selector`, it targets each slide's direct children. Both direct children and selector matches exclude nested carousel roots and their descendants, leaving those to their own effect owner. An optional `name` permits several independently removable focus effects. Each factory captures its configuration; the captured selector still matches the current slide DOM on every render. Reduced motion disables its scale and displacement; custom effects should also check `frame.reducedMotion` for their own motion.
 
 Effect creation, rendering and cleanup must be synchronous. Creation or render failures emit `effect:error`, retire the failed effect renderer and restore its managed styles. Remove and reinstall the plugin to retry. `destroy()` must release external observers, listeners or other resources allocated by the effect; a throwing factory must clean up resources it allocated before it could return `destroy()`.
 
@@ -595,7 +607,7 @@ Keep slide geometry in the JavaScript options: `geometry`, `layout`, `gap`, `sli
 | `removeSlide(index)` | `void` | Removes a logical slide and keeps the remaining index valid. |
 | `update(options)` | `void` | Updates layout and behavior while retaining unchanged content. `plugins` and `startIndex` are rejected. |
 | `on(event, handler)` | unsubscribe function | Subscribes to an event. |
-| `off(event, handler)` | `void` | Removes the exact handler. |
+| `off(event, handler)` | `void` | Removes this handler’s persistent and pending one-time registrations for this event; other handlers and events are unchanged. |
 | `once(event, handler)` | unsubscribe function | Subscribes for one emission. |
 | `destroy()` | `void` | Cancels animations, destroys plugins, removes generated DOM and listeners. |
 
@@ -627,6 +639,8 @@ Reordering and reconciliation retain the selected identity when possible. Removi
 
 ## Events
 
+Carousel and plugin-context `on()` / `once()` listeners are invoked without an owning receiver (strict functions receive `this === undefined`). Bind methods that depend on their instance and keep the bound function for `off()`, or use the returned unsubscribe function.
+
 | Event | Payload |
 | --- | --- |
 | `slides:change` | `{ type, previousCount, count, index, updated?, fields? }`; `type` is `'add'`, `'remove'`, `'update'`, `'move'`, `'set'` or `'refresh'`. Point updates include the affected indices and supplied `'content'`, `'lazy'`, `'meta'` or `'thumb'` fields. |
@@ -644,10 +658,10 @@ Reordering and reconciliation retain the selected identity when possible. Removi
 | `autoplay:state` | `{ available, active, paused, running, interval, remaining, progress }`; emitted on state changes, not every frame. |
 | `autoscroll:state` | `{ available, active, paused, running, speed, direction, reducedMotion }`; continuous-scroll state changes, not every frame. |
 | `slide:lazyload` | `{ index, element }` |
-| `slide:error` | `{ index, error }` |
+| `slide:error` | `{ index, error, phase, slide }` |
 | `destroy` | no payload |
 
-Rendering and lazy-load failures are isolated to the affected slide. After construction they are reported through `slide:error`. Initial synchronous render failures are logged to the console because a consumer cannot subscribe until the constructor returns.
+Rendering and lazy-load failures are isolated to the affected slide. After construction they are reported through `slide:error`. Initial synchronous render failures are logged to the console because a consumer cannot subscribe until the constructor returns. The event's `phase` distinguishes render from cleanup; `slide` identifies the original source whose content or resource failed. For cleanup, `index` is the retiring wrapper's last known logical index, which may no longer correspond to that source in the current collection. Use `slide` (or its explicit id) for error attribution.
 
 `motion:idle` is a lightweight lifecycle notification: subscribing does not create per-slide render snapshots. It is coalesced into a microtask after synchronous callbacks finish and is suppressed if replacement motion is still active or the carousel was destroyed. Completed navigation (including zero duration), snapback and a continuous scroll reaching its finite boundary report `'complete'`; cancelling animation, dragging or continuous motion reports `'cancel'` with the final rendered coordinate, without claiming that a destination was reached. Cancellation does not emit `transition:end` or `slide:change`. An already idle `stopAnimation()` is silent. Use this event to resume external work after gesture or animation cancellation; use `render` when each frame is required.
 
@@ -666,7 +680,9 @@ Rendering and lazy-load failures are isolated to the affected slide. After const
 
 Use `createArrows({ hideOnIdle: true })` to slide arrows out towards their respective edges when the pointer leaves the slide viewport. Hover or visible keyboard focus reveals them again. Controls stay visible on touch and mixed-input devices; reduced motion is respected. The default is `false`. [Try the hover-reveal demo](https://shelamkoff.github.io/carousel/#hover-arrows-example).
 
-Tabbing or focusing a control in an off-screen slide brings that slide into view immediately, keeping the logical index, native scroll and rendered position synchronized. Live inputs, values, listeners and Shadow DOM are preserved. Focusing an already-visible control keeps the current multi-slide page. This behavior is part of the core and does not require the keyboard plugin.
+The keyboard plugin leaves same-axis arrow keys native to actual scrollable descendants on the event path within the carousel, including at their scroll boundary. Home/End still navigate the carousel.
+
+Tabbing or focusing a control in an off-screen slide brings that slide into view immediately, keeping the logical index, native scroll and rendered position synchronized. Live inputs, values, listeners and Shadow DOM are preserved. Focusing an already-visible control keeps the current multi-slide page. This behavior is part of the core and does not require the keyboard plugin. For custom geometry cards larger than the viewport, focus can reveal an off-screen control by moving the physical position within that card while preserving its logical index. Native overflow scrolling remains at zero, even on the last or only card. A subsequent navigation command returns to the ordinary snap model; normal geometry bounds and snap destinations are unchanged.
 
 Install a plugin in `plugins` or with `use()`, and remove it with `unuse(plugin.name)`. Removal runs `destroy()`, unsubscribes owned callbacks and revokes the retired context's mutation commands, so queued callbacks cannot keep controlling the carousel. A removed instance can be installed again. A stateful plugin instance may belong to only one live carousel; create a fresh plugin object for every concurrent carousel.
 
@@ -706,6 +722,8 @@ export function createProgressPlugin() {
 ```
 
 The frozen context exposes owned event subscriptions, navigation and collection commands, read-only state and resolved options, live DOM getters, position methods for gesture/effect plugins, `getRenderState()` and `refreshLayout()`. `getPlugin(name)` returns an already installed optional plugin or `undefined`. Context subscriptions are removed automatically. The plugin must still release its own DOM, global listeners, observers, timers, animation frames, object URLs, and third-party instances in `destroy()`.
+
+`renderSlide(index)` returns `true` when the current request has live content, including an already rendered slide. It returns `false` if rendering cannot complete. A request from a revoked plugin context returns `false` without materializing content.
 
 Use `getNavigationGeometry()` for physical positions, `getNavigationTarget(1 | -1, fromIndex?)` for a resolved next or previous destination, and `getPageTargets(anchorIndex?)` for pagination. They use the core's bounds and loop rules and support variable geometry. `goToAfterDrag(index, fromIndex)` completes a gesture using the logical index captured at pointer down.
 

@@ -23,7 +23,7 @@ function denseArray(value, length, name) {
     throw new TypeError(`NavigationGeometry: ${name} must contain ${length} ordered entries`)
   }
   for (let index = 0; index < length; index++) {
-    if (!Object.hasOwn(value, index)) throw new TypeError(`NavigationGeometry: ${name} must not be sparse`)
+    if (!Object.prototype.hasOwnProperty.call(value, index)) throw new TypeError(`NavigationGeometry: ${name} must not be sparse`)
   }
 }
 
@@ -103,7 +103,7 @@ function measureCustom(context, definition) {
   denseArray(rawSnaps, context.count, 'snapPoints')
   const snapPoints = rawSnaps.map((snap, index) => nonnegative(snap, `snapPoints[${index}]`))
   if (context.count > 0 && snapPoints[0] !== 0) throw new RangeError('NavigationGeometry: the first snap point must be zero')
-  const lastSnap = snapPoints.at(-1) ?? 0
+  const lastSnap = snapPoints[snapPoints.length - 1] ?? 0
   const degenerate = maxExtent === 0 && lastSnap === 0
   for (let index = 1; index < snapPoints.length; index++) {
     if (snapPoints[index] < snapPoints[index - 1] || (!degenerate && snapPoints[index] === snapPoints[index - 1])) {
@@ -117,10 +117,19 @@ function measureCustom(context, definition) {
   if ((context.count === 0 || (context.count > 1 && degenerate)) && loopLength !== 0) {
     throw new RangeError('NavigationGeometry: empty or repeated-zero geometry requires a zero loopLength')
   }
-  const maxPosition = nonnegative(result.maxPosition === undefined ? Math.min(lastSnap, Math.max(0, maxExtent - context.viewportSize)) : result.maxPosition, 'maxPosition')
+  const declaredMax = result.maxPosition
+  let maxPosition = nonnegative(declaredMax === undefined ? Math.min(lastSnap, Math.max(0, maxExtent - context.viewportSize)) : declaredMax, 'maxPosition')
   if (maxPosition > lastSnap) throw new RangeError('NavigationGeometry: maxPosition must not exceed the last snap point')
-  return { slides, snapPoints, loopLength, maxPosition,
-    lastIndex: Math.min(Math.max(0, context.count - 1), lowerBound(snapPoints, maxPosition)) }
+  let lastIndex = Math.min(Math.max(0, context.count - 1), lowerBound(snapPoints, maxPosition))
+  // Computing the extent and subtracting the viewport can round just past a
+  // snap. Ignore only arithmetic noise at that coordinate scale, never an
+  // explicit bound or a distinct subpixel remainder.
+  if (declaredMax === undefined && lastIndex > 0 && snapPoints[lastIndex] !== maxPosition
+      && maxPosition - snapPoints[lastIndex - 1] <= Math.min(.001, 2 * Number.EPSILON * maxExtent)) {
+    lastIndex--
+    maxPosition = snapPoints[lastIndex]
+  }
+  return { slides, snapPoints, loopLength, maxPosition, lastIndex }
 }
 
 /**
@@ -152,7 +161,7 @@ export class NavigationGeometry {
     const { slides, snapPoints, loopLength, maxPosition, lastIndex } = measurement
     this.#wrapSpans = Object.freeze(slides.map((slide, index) => custom ? Math.max(slide.size,
       (slides[index + 1]?.offset ?? loopLength + (slides[0]?.offset ?? 0)) - slide.offset) : step))
-    const endStep = custom && lastIndex > 0 ? snapPoints[lastIndex] - snapPoints[lastIndex - 1] : step
+    const endStep = lastIndex > 0 ? Math.min(snapPoints[lastIndex], maxPosition) - snapPoints[lastIndex - 1] : 0
     this.#endpointTolerance = Math.min(.001, endStep * 1e-6)
     Object.assign(this, {
       count, step, slideSize, uniform: !custom, viewportSize,
@@ -186,7 +195,7 @@ export class NavigationGeometry {
       return normalized - this.snapPoints[after - 1] < this.snapPoints[after] - normalized ? after - 1 : after
     }
     const lastTarget = this.indexToPosition(this.lastIndex)
-    if (position >= lastTarget - this.#endpointTolerance) return this.lastIndex
+    if (lastTarget - position <= this.#endpointTolerance) return this.lastIndex
     if (this.uniform) return Math.max(0, Math.min(this.lastIndex, Math.round(position / this.step)))
     const after = lowerBound(this.snapPoints, position)
     if (after === 0) return 0
@@ -272,6 +281,14 @@ export class NavigationGeometry {
         const shift = Math.floor((offset + this.#wrapSpans[index]) / this.loopLength)
         offset -= this.loopLength * shift
         cycle -= shift
+        // A custom inter-slide interval can be much longer than its card.
+        // Keep the usual wrapping rule until the old card has fully left and
+        // the next occurrence actually enters the physical viewport.
+        if (!this.uniform && slide.size > 0 && offset + slide.size <= 0
+            && offset + this.loopLength < viewportSize) {
+          offset += this.loopLength
+          cycle++
+        }
       }
       return { index, copy, isCopy: copy !== 0, offset, size: slide.size,
         progress: index + cycle * this.count - logicalPosition }

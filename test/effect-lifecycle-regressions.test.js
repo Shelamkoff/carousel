@@ -116,3 +116,34 @@ test('an invalid effect instance still releases the resources it returned', () =
   effect.destroy()
   assert.equal(destroyed, 1)
 })
+
+test('focus effect captures its structural selector exactly once', async () => {
+  const { createFocusEffect } = await import('../src/effects/focus.js')
+  let reads = 0
+  const options = Object.create({
+    get selector() {
+      if (++reads !== 1) throw new Error('ordinary selector read twice')
+      return '.card'
+    },
+  })
+  const effect = createFocusEffect(options)
+  assert.equal(effect.name, 'effect:focus')
+  const context = scope()
+  effect.install(context)
+  context.publish({ slides: [] })
+  effect.destroy()
+  assert.equal(reads, 1)
+  assert.deepEqual(context.errors, [])
+})
+
+test('focus effect preserves omitted selector and validates the first supplied value', async () => {
+  const { createFocusEffect } = await import('../src/effects/focus.js')
+  for (const first of [null, 1, '', '  ']) {
+    let reads = 0
+    assert.throws(() => createFocusEffect({ get selector() { return ++reads === 1 ? first : '.card' } }), TypeError)
+    assert.equal(reads, 1)
+  }
+  let reads = 0
+  assert.equal(createFocusEffect({ get selector() { reads++; return undefined } }).name, 'effect:focus')
+  assert.equal(reads, 1)
+})

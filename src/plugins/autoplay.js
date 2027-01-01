@@ -1,3 +1,4 @@
+import { containsFocusTarget, createHeldPointers, hasFocusWithin } from '../dom.js'
 import { canNavigate } from './navigation.js'
 
 /**
@@ -45,7 +46,7 @@ export function createAutoplay(options = {}) {
   let lastIndex = 0
   let lastCount = 0
   let pointerReleaseVersion = 0
-  const heldPointers = new Set()
+  const heldPointers = createHeldPointers()
 
   const now = () => eventWindow?.performance?.now?.() ?? globalThis.performance.now()
   const readRemaining = () => deadline === null ? remaining : Math.max(0, deadline - now())
@@ -167,10 +168,10 @@ export function createAutoplay(options = {}) {
     if (ctx === owner && (!wasActive || wasPaused !== suspended() || wasRunning !== (timer !== null))) publish()
   }
 
-  function listen(target, event, handler) {
+  function listen(target, event, handler, capture = false) {
     if (!target?.addEventListener) return
-    target.addEventListener(event, handler)
-    removers.push(() => target.removeEventListener(event, handler))
+    target.addEventListener(event, handler, capture)
+    removers.push(() => target.removeEventListener(event, handler, capture))
   }
 
   const plugin = {
@@ -195,7 +196,7 @@ export function createAutoplay(options = {}) {
       eventWindow = document?.defaultView ?? globalThis.window ?? null
       hidden = document?.hidden === true
       hovered = pauseOnHover && !!root?.matches?.(':hover')
-      focused = pauseOnFocus && !!root?.contains?.(document?.activeElement)
+      focused = pauseOnFocus && hasFocusWithin(root, document)
       lastIndex = context.getIndex()
       lastCount = context.getSlideCount()
 
@@ -212,35 +213,38 @@ export function createAutoplay(options = {}) {
         })
       }
       if (pauseOnFocus) {
+        // Slide content can stop focus events before they bubble to the root.
         listen(root, 'focusin', () => {
           focused = true
           ignoreFocus = false
           suspendOrResume()
-        })
+        }, true)
         listen(root, 'focusout', event => {
-          if (root?.contains?.(event.relatedTarget)) return
+          if (containsFocusTarget(root, event.relatedTarget)) return
           focused = false
           ignoreFocus = false
           suspendOrResume()
-        })
+        }, true)
       }
       listen(document, 'visibilitychange', () => {
         hidden = document.hidden === true
+        if (hidden) heldPointers.clear()
         suspendOrResume()
       })
 
       listen(viewport, 'pointerdown', event => {
+        if (event.defaultPrevented || (event.button !== undefined && event.button !== 0)) return
         const path = event.composedPath?.() ?? [event.target]
         if (path.some(node => node?.classList?.contains?.('carousel__controls'))
           || event.target?.closest?.('.carousel__controls')) return
         // The held pointer suspends playback while swipe may cancel motion.
         // Its actual outcome is reconciled after every release handler runs.
         transitioning = false
-        heldPointers.add(event.pointerId)
+        heldPointers.hold(event, eventWindow, releasePointer)
         if (pauseOnInteraction) stop()
         else suspendOrResume()
       })
-      const reconcileRelease = () => {
+      const afterRelease = () => {
         if (typeof context.getRenderState !== 'function') {
           suspendOrResume()
           return
@@ -254,16 +258,16 @@ export function createAutoplay(options = {}) {
         })
       }
       const releasePointer = event => {
-        if (heldPointers.delete(event.pointerId)) reconcileRelease()
+        if (heldPointers.release(event.pointerId)) afterRelease()
       }
-      // A pointer released outside an unfocused window may never send up/cancel.
       listen(eventWindow, 'blur', () => {
         if (!heldPointers.size) return
         heldPointers.clear()
-        reconcileRelease()
+        afterRelease()
       })
-      listen(eventWindow, 'pointerup', releasePointer)
-      listen(eventWindow, 'pointercancel', releasePointer)
+      // A child can stop bubbling after we have tracked the pointer.
+      listen(eventWindow, 'pointerup', releasePointer, true)
+      listen(eventWindow, 'pointercancel', releasePointer, true)
 
       unsubs.push(
         context.on('slide:beforeChange', () => {
@@ -292,20 +296,6 @@ export function createAutoplay(options = {}) {
           lastCount = context.getSlideCount()
           suspendOrResume()
         }),
-        context.on('slides:change', change => {
-          // A rebuild can replace what the reader sees without changing
-          // either the selected index or the slide count reported by resize.
-          const replaced = change.type === 'set' || change.type === 'move'
-          const updated = change.type === 'update' && change.fields?.includes('content')
-            && change.updated?.includes(context.getIndex())
-          const refreshed = change.type === 'refresh'
-            && (!change.updated || change.updated.includes(context.getIndex()))
-          if ((!replaced && !updated && !refreshed) || readRemaining() === interval) return
-          cancelTimer(false)
-          remaining = interval
-          schedule()
-          publish()
-        }),
         context.on('resize', () => {
           // Resizing/rebuilding may cancel the transition. A pure size change
           // preserves the countdown; changed content/index gets a new period.
@@ -316,6 +306,18 @@ export function createAutoplay(options = {}) {
           transitioning = false
           lastIndex = context.getIndex()
           lastCount = context.getSlideCount()
+          schedule()
+          publish()
+        }),
+        context.on('slides:change', ({ type, previousCount, count, updated, fields }) => {
+          // A size-changing collection is already reconciled by resize.
+          // Metadata-only patches do not change the displayed slide time.
+          if (previousCount !== count || type === 'update'
+            && (!updated?.includes(context.getIndex()) || !fields?.includes('content'))
+            || type === 'refresh' && updated && !updated.includes(context.getIndex())) return
+          if (readRemaining() === interval) return
+          cancelTimer(false)
+          remaining = interval
           schedule()
           publish()
         }),

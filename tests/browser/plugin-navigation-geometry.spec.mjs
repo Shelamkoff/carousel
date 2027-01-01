@@ -238,3 +238,422 @@ test('metadata and thumbnail updates retain thumbnail nodes, focus and the activ
     changes: [{ updated: [1], fields: ['meta'] }, { updated: [1], fields: ['thumb'] }, { updated: [1], fields: ['thumb'] }],
   })
 })
+
+test('dots and thumbnail buttons preserve keyboard destination through layout changes', async ({ page }) => {
+  await page.evaluate(() => {
+    const { Carousel, createDots, createThumbnails } = window.carouselApi
+    const host = window.makeHost(400)
+    window.focusCarousel = new Carousel(host, window.slidesFor([200, 200, 200, 200]), {
+      loop: false, transitionDuration: 0, plugins: [createDots(), createThumbnails()],
+    })
+  })
+  let gap = 12
+  for (const label of ['Go to page 2', 'Go to slide 2']) {
+    const control = page.getByRole('button', { name: label })
+    await control.focus()
+    await page.evaluate(gap => window.focusCarousel.update({ gap }), gap++)
+    await expect(control).toBeFocused()
+    await page.keyboard.press('Enter')
+    expect(await page.evaluate(() => window.focusCarousel.getIndex())).toBe(1)
+  }
+  await page.evaluate(() => window.focusCarousel.destroy())
+})
+
+test('regenerated navigation controls do not steal explicitly redirected shadow focus', async ({ page }) => {
+  const results = await page.evaluate(async () => {
+    const { Carousel, createDots, createThumbnails } = window.carouselApi
+    const css = await (await fetch('/styles/carousel.css')).text()
+    const results = []
+    for (const type of ['dots', 'thumbs']) for (const outerMode of ['open', 'closed'])
+      for (const innerMode of ['open', 'closed']) for (const destination of ['none', 'inner', 'outer', 'sibling', 'document', 'host']) {
+        const wrapper = document.createElement('div')
+        document.body.append(wrapper)
+        const outer = wrapper.attachShadow({ mode: outerMode })
+        const innerHost = document.createElement('div')
+        outer.append(innerHost)
+        const inner = innerHost.attachShadow({ mode: innerMode })
+        const style = document.createElement('style')
+        style.textContent = css
+        const host = document.createElement('div')
+        host.style.width = '400px'
+        inner.append(style, host)
+        const carousel = new Carousel(host, window.slidesFor([200, 200, 200, 200]), {
+          transitionDuration: 0, plugins: [type === 'dots' ? createDots() : createThumbnails()],
+        })
+        const button = document.createElement('button')
+        button.textContent = 'Other control'
+        let target = button
+        if (destination === 'inner') inner.append(button)
+        else if (destination === 'outer') outer.append(button)
+        else if (destination === 'sibling') {
+          const sibling = document.createElement('div')
+          outer.append(sibling)
+          sibling.attachShadow({ mode: innerMode }).append(button)
+        } else if (destination === 'document') document.body.append(button)
+        else if (destination === 'host') { innerHost.tabIndex = 0; target = innerHost }
+        const selector = type === 'dots' ? '.carousel__dot' : '.carousel__thumb'
+        const original = host.querySelectorAll(selector)[1]
+        original.focus()
+        if (inner.activeElement !== original) throw new Error('fixture failed to focus original navigation control')
+        const active = () => destination === 'host'
+          ? inner.activeElement === null && outer.activeElement === innerHost : target.matches(':focus')
+        let blur = 0, redirected = false
+        if (destination !== 'none') original.addEventListener('blur', () => {
+          blur++
+          target.focus()
+          redirected = active()
+        }, { once: true })
+        carousel.update({ gap: 13 })
+        const replacement = host.querySelectorAll(selector)[1]
+        results.push({ type, outerMode, innerMode, destination, blur, redirected,
+          targetFocused: active(), replacementFocused: inner.activeElement === replacement,
+          retired: !original.isConnected })
+        original.click()
+        if (carousel.getIndex() !== 0) throw new Error('retired button still navigates')
+        carousel.destroy()
+        wrapper.remove()
+        button.remove()
+      }
+    return results
+  })
+  expect(results).toHaveLength(48)
+  for (const result of results) {
+    expect(result.retired, JSON.stringify(result)).toBe(true)
+    if (result.destination === 'none') expect(result.replacementFocused, JSON.stringify(result)).toBe(true)
+    else {
+      expect(result.blur, JSON.stringify(result)).toBe(1)
+      expect(result.redirected, JSON.stringify(result)).toBe(true)
+      expect(result.targetFocused, JSON.stringify(result)).toBe(true)
+      expect(result.replacementFocused, JSON.stringify(result)).toBe(false)
+    }
+  }
+})
+
+test('embedded navigation rebuilds retain focus only while their document owns it', async ({ page }) => {
+  const results = await page.evaluate(async () => {
+    const { Carousel, createDots, createThumbnails } = window.carouselApi
+    const results = []
+    for (const type of ['dots', 'thumbs']) for (const destination of ['none', 'owner', 'parent', 'sibling', 'already-outside']) {
+      const frame = document.createElement('iframe'), sibling = document.createElement('iframe')
+      document.body.append(frame, sibling)
+      const doc = frame.contentDocument
+      const host = doc.createElement('div'), ownerControl = doc.createElement('button')
+      const siblingControl = sibling.contentDocument.createElement('button'), parentControl = document.createElement('button')
+      doc.body.append(host, ownerControl)
+      sibling.contentDocument.body.append(siblingControl)
+      document.body.append(parentControl)
+      const carousel = new Carousel(host, window.slidesFor([100, 100, 100]), {
+        transitionDuration: 0, plugins: [type === 'dots' ? createDots() : createThumbnails()],
+      })
+      const selector = type === 'dots' ? '.carousel__dot' : '.carousel__thumb'
+      const original = host.querySelectorAll(selector)[1]
+      original.focus()
+      if (!doc.hasFocus() || doc.activeElement !== original) throw new Error('fixture failed to focus embedded control')
+      const target = destination === 'owner' ? ownerControl : destination === 'sibling' ? siblingControl : parentControl
+      const active = () => target.matches(':focus') && target.ownerDocument.hasFocus()
+      let blur = 0, redirected = false
+      if (destination === 'already-outside') target.focus()
+      else if (destination !== 'none') original.addEventListener('blur', () => {
+        blur++
+        target.focus()
+        redirected = active()
+      }, { once: true })
+      const before = doc.hasFocus()
+      carousel.update({ gap: 25 })
+      const replacement = host.querySelectorAll(selector)[1]
+      results.push({ type, destination, before, blur, redirected, targetFocused: active(),
+        replacementFocused: doc.hasFocus() && doc.activeElement === replacement, ownerFocus: doc.hasFocus() })
+      carousel.destroy()
+      frame.remove()
+      sibling.remove()
+      parentControl.remove()
+    }
+    return results
+  })
+  expect(results).toHaveLength(10)
+  for (const result of results) {
+    if (result.destination === 'none') expect(result.replacementFocused, JSON.stringify(result)).toBe(true)
+    else {
+      if (result.destination === 'already-outside') expect(result.before, JSON.stringify(result)).toBe(false)
+      else {
+        expect(result.blur, JSON.stringify(result)).toBe(1)
+        expect(result.redirected, JSON.stringify(result)).toBe(true)
+      }
+      expect(result.targetFocused, JSON.stringify(result)).toBe(true)
+      expect(result.replacementFocused, JSON.stringify(result)).toBe(false)
+      expect(result.ownerFocus, JSON.stringify(result)).toBe(result.destination === 'owner')
+    }
+  }
+})
+
+test('navigation focus capture is scoped to the focused rebuild and always released', async ({ page }) => {
+  const results = await page.evaluate(() => {
+    const { Carousel, createDots, createThumbnails } = window.carouselApi
+    const results = []
+    const add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener
+    for (const type of ['dots', 'thumbs']) for (const mode of ['unfocused', 'normal', 'throw', 'remove', 'replace']) {
+      const wrapper = document.createElement('div')
+      document.body.append(wrapper)
+      const outer = wrapper.attachShadow({ mode: 'closed' }), innerHost = document.createElement('div')
+      outer.append(innerHost)
+      const inner = innerHost.attachShadow({ mode: 'closed' }), host = document.createElement('div')
+      host.style.width = '400px'
+      inner.append(host)
+      const factory = type === 'dots' ? createDots : createThumbnails
+      const plugin = factory()
+      const carousel = new Carousel(host, window.slidesFor([200, 200, 200]), {
+        transitionDuration: 0, plugins: [plugin],
+      })
+      const selector = type === 'dots' ? '.carousel__dot' : '.carousel__thumb'
+      const original = host.querySelectorAll(selector)[1]
+      if (mode !== 'unfocused') original.focus()
+      const tracked = new Map(), roots = new Set([document, outer, inner])
+      let added = 0, removed = 0, retired = false
+      EventTarget.prototype.addEventListener = function (name, handler, options) {
+        if (name === 'focusin' && options === true && roots.has(this)) {
+          if (!tracked.has(this)) tracked.set(this, new Set())
+          tracked.get(this).add(handler)
+          added++
+        }
+        return add.call(this, name, handler, options)
+      }
+      EventTarget.prototype.removeEventListener = function (name, handler, options) {
+        if (name === 'focusin' && options === true && tracked.get(this)?.delete(handler)) removed++
+        return remove.call(this, name, handler, options)
+      }
+      try {
+        const parent = original.parentElement
+        // Controlled removal failure exercises finally without changing the
+        // browser's real focus behavior in the remaining cases.
+        if (mode === 'throw') parent.replaceChildren = () => { throw new Error('test removal failure') }
+        if (mode === 'remove' || mode === 'replace') original.addEventListener('blur', () => {
+          retired = carousel.unuse(plugin.name)
+          if (mode === 'replace') carousel.use(factory())
+        }, { once: true })
+        try { carousel.update({ gap: 13 }) } catch (error) {
+          if (mode !== 'throw') throw error
+        }
+        const replacement = host.querySelectorAll(selector)[1]
+        results.push({ type, mode, added, removed, remaining: [...tracked.values()].reduce((n, set) => n + set.size, 0),
+          retired, count: host.querySelectorAll(selector).length, focused: inner.activeElement === replacement,
+          originalRetained: original.isConnected })
+      } finally {
+        EventTarget.prototype.addEventListener = add
+        EventTarget.prototype.removeEventListener = remove
+        carousel.destroy()
+        wrapper.remove()
+      }
+    }
+    return results
+  })
+  expect(results).toHaveLength(10)
+  for (const result of results) {
+    expect(result.remaining, JSON.stringify(result)).toBe(0)
+    expect(result.removed, JSON.stringify(result)).toBe(result.added)
+    if (result.mode === 'unfocused') expect(result.added, JSON.stringify(result)).toBe(0)
+    else expect(result.added, JSON.stringify(result)).toBe(3)
+    if (result.mode === 'normal') expect(result.focused, JSON.stringify(result)).toBe(true)
+    if (result.mode === 'throw') expect(result.originalRetained, JSON.stringify(result)).toBe(true)
+    if (result.mode === 'remove' || result.mode === 'replace') {
+      expect(result.retired, JSON.stringify(result)).toBe(true)
+      expect(result.count, JSON.stringify(result)).toBe(result.mode === 'remove' ? 0 : 3)
+      expect(result.focused, JSON.stringify(result)).toBe(false)
+    }
+  }
+})
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const kind of ['dots', 'thumbs']) {
+    for (const scope of ['light', 'open', 'closed', 'iframe']) {
+      test(`navigation rebuild retains the host redirected destination: ${entry} ${kind} ${scope}`, async ({ page }) => {
+        for (const action of ['none', 'sibling', 'set', 'move', 'outside']) {
+          await page.evaluate(async ({ entry, kind, scope, action }) => {
+            const { Carousel, createDots, createThumbnails } = await import(entry)
+            const wrapper = document.createElement(scope === 'iframe' ? 'iframe' : 'div')
+            document.body.append(wrapper)
+            const tree = scope === 'iframe' ? wrapper.contentDocument.body
+              : scope === 'light' ? wrapper : wrapper.attachShadow({ mode: scope })
+            const doc = tree.ownerDocument
+            const host = doc.createElement('div')
+            host.style.width = '400px'
+            const outside = doc.createElement('button')
+            outside.textContent = 'Other control'
+            tree.append(host, outside)
+            const slides = window.slidesFor([200, 200, 200])
+            const carousel = new Carousel(host, slides, {
+              transitionDuration: 0, plugins: [kind === 'dots' ? createDots() : createThumbnails()],
+            })
+            const selector = kind === 'dots' ? '.carousel__dot' : '.carousel__thumb'
+            const buttons = () => [...host.querySelectorAll(selector)]
+            const original = buttons()[1]
+            let blur = 0, trustedTab = false, trustedClick = false, redirected = false
+            let destination, destinationLabel
+            original.addEventListener('focus', event => { trustedTab = event.isTrusted }, { once: true })
+            original.addEventListener('blur', () => {
+              blur++
+              if (action === 'none') return
+              if (action === 'set') carousel.setSlides([...slides, ...window.slidesFor([200, 200]).map((slide, i) => ({ ...slide, id: 'new-' + i }))])
+              else if (action === 'move') carousel.moveSlide(2, 0)
+              destination = action === 'outside' ? outside : buttons().at(-1)
+              destinationLabel = destination.getAttribute('aria-label')
+              destination.focus()
+              redirected = destination.matches(':focus')
+            }, { once: true })
+            buttons()[0].focus()
+            window.navigationRedirectFixture = {
+              update() {
+                if (!original.matches(':focus')) throw new Error('fixture did not Tab to the original button')
+                carousel.update({ gap: 13 })
+                const active = buttons().find(button => button.matches(':focus'))
+                const targetIndex = action === 'none' ? 1 : action === 'outside' ? -1 : buttons().length - 1
+                const target = targetIndex < 0 ? outside : buttons()[targetIndex]
+                target.addEventListener('click', event => { trustedClick = event.isTrusted }, { once: true })
+                return { blur, trustedTab, redirected, destinationLabel,
+                  activeLabel: active?.getAttribute('aria-label') ?? null,
+                  expectedLabel: target.getAttribute('aria-label'),
+                  targetFocused: target.matches(':focus'), originalRetired: !original.isConnected,
+                  destinationRetired: destination ? !destination.isConnected : null,
+                  count: buttons().length, slideCount: carousel.getSlideCount(), index: carousel.getIndex() }
+              },
+              afterClick() { return { trustedClick, index: carousel.getIndex() } },
+              destroy() { carousel.destroy(); wrapper.remove() },
+            }
+          }, { entry, kind, scope, action })
+          try {
+            await page.keyboard.press('Tab')
+            const result = await page.evaluate(() => window.navigationRedirectFixture.update())
+            const expectedIndex = action === 'move' ? 1 : 0
+            expect(result, action).toMatchObject({
+              blur: 1, trustedTab: true, redirected: action !== 'none',
+              originalRetired: true, targetFocused: true,
+              count: action === 'set' ? 5 : 3, slideCount: action === 'set' ? 5 : 3,
+              index: expectedIndex,
+            })
+            expect(result.activeLabel, action).toBe(result.expectedLabel)
+            if (action !== 'none' && action !== 'outside') {
+              expect(result.destinationRetired, action).toBe(true)
+              expect(result.destinationLabel, action).toBe(result.expectedLabel)
+            }
+            if (action === 'outside') expect(result.destinationRetired, action).toBe(false)
+            await page.keyboard.press('Enter')
+            expect(await page.evaluate(() => window.navigationRedirectFixture.afterClick()), action).toEqual({
+              trustedClick: true, index: action === 'none' ? 1 : action === 'outside' ? expectedIndex : result.slideCount - 1,
+            })
+          } finally {
+            await page.evaluate(() => window.navigationRedirectFixture.destroy())
+          }
+        }
+      })
+    }
+  }
+}
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test('thumbnail focus follows retained slide identity through collection edits (' + entry + ')', async ({ page }) => {
+    for (const action of ['move', 'set', 'insert', 'remove', 'resize', 'duplicate']) {
+      const expected = await page.evaluate(async ({ entry, action }) => {
+        const { Carousel, createThumbnails } = await import(entry)
+        const host = document.createElement('div')
+        host.style.width = '500px'
+        document.body.append(host)
+        const anonymous = { content: '<div>Repeated card</div>' }
+        const data = action === 'duplicate'
+          ? [{ id: 'a', content: 'A' }, anonymous, anonymous, { id: 'd', content: 'D' }]
+          : ['a','b','c','d'].map(id => ({ id, content: id.toUpperCase() }))
+        const carousel = new Carousel(host, data, { transitionDuration: 0, plugins: [createThumbnails()] })
+        const buttons = () => [...host.querySelectorAll('.carousel__thumb')]
+        const focusedIndex = action === 'duplicate' ? 2 : 1
+        const destination = carousel.getSlideElement(focusedIndex)
+        const originalButton = buttons()[focusedIndex]
+        const selected = carousel.getSlideElement(0)
+        buttons()[focusedIndex - 1].focus()
+        window.thumbIdentityFixture = {
+          mutate() {
+            if (!originalButton.matches(':focus')) throw new Error('native Tab did not focus the intended thumbnail')
+            if (action === 'move') carousel.moveSlide(1, 3)
+            else if (action === 'set') carousel.setSlides(['a','d','c','b'].map(id =>
+              ({ id, content: 'Updated ' + id })))
+            else if (action === 'insert') carousel.addSlide({ id: 'new', content: 'New' }, 0)
+            else if (action === 'remove') carousel.removeSlide(1)
+            else if (action === 'resize') carousel.update({ gap: 12 })
+            else carousel.moveSlide(2, 0)
+            const index = carousel.getSlideElements().indexOf(destination)
+            const wanted = index >= 0 ? index : carousel.getIndex()
+            const active = buttons().indexOf(document.activeElement)
+            return { wanted, active, originalRetired: !originalButton.isConnected,
+              selectedRetained: carousel.getSlideElement(carousel.getIndex()) === selected }
+          },
+          afterClick(wanted) { return carousel.getIndex() === wanted },
+          destroy() { carousel.destroy(); host.remove() },
+        }
+        return action
+      }, { entry, action })
+      try {
+        await page.keyboard.press('Tab')
+        const result = await page.evaluate(() => window.thumbIdentityFixture.mutate())
+        expect(result.originalRetired, expected).toBe(true)
+        expect(result.selectedRetained, expected).toBe(true)
+        expect(result.active, expected).toBe(result.wanted)
+        await page.keyboard.press('Enter')
+        expect(await page.evaluate(wanted => window.thumbIdentityFixture.afterClick(wanted), result.wanted), expected).toBe(true)
+      } finally { await page.evaluate(() => window.thumbIdentityFixture.destroy()) }
+    }
+  })
+}
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test(`replacing focused thumbnails from their blur callback preserves the new side layout (${entry})`, async ({ page }) => {
+    await page.route('**/__thumbnail_marker_owner__', route => route.fulfill({
+      contentType: 'text/html',
+      body: '<link rel="stylesheet" href="/styles/carousel.css"><div id="gallery" style="width:480px"></div><script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>',
+    }))
+    await page.goto('/__thumbnail_marker_owner__')
+    await page.evaluate(async entry => {
+      const { Carousel, createThumbnails } = await import(entry)
+      const host = document.getElementById('gallery')
+      const carousel = new Carousel(host, ['A','B','C'].map(content => ({ content })), {
+        transitionDuration: 0, plugins: [createThumbnails({ position: 'left' })],
+      })
+      const root = host.querySelector('.carousel')
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      window.thumbnailOwnerFixture = { carousel, root, createThumbnails }
+    }, entry)
+    const result = await page.evaluate(() => {
+      const { carousel, root, createThumbnails } = window.thumbnailOwnerFixture
+      const old = root.querySelector('.carousel__thumbnails')
+      const oldThumb = old.querySelector('button:nth-child(2)')
+      oldThumb.focus()
+      const focused = oldThumb === document.activeElement
+      let blurred = false
+      oldThumb.addEventListener('blur', () => {
+        blurred = true
+        carousel.use(createThumbnails({ position: 'right' }))
+      }, { once: true })
+      const removed = carousel.unuse('thumbnails')
+      const container = root.querySelector('.carousel__thumbnails')
+      const viewport = root.querySelector('.carousel__viewport')
+      const a = container?.getBoundingClientRect(), b = viewport.getBoundingClientRect()
+      return {
+        focused, blurred, removed, oldGone: !old.isConnected, replacement: !!carousel.getPlugin('thumbnails'),
+        count: root.querySelectorAll('.carousel__thumbnails').length,
+        markers: [root.classList.contains('carousel--thumbs-left'), root.classList.contains('carousel--thumbs-right')],
+        flex: getComputedStyle(root).display, beside: !!a && a.left >= b.right - 1,
+      }
+    })
+    expect(result).toEqual({ focused: true, blurred: true, removed: true, oldGone: true, replacement: true, count: 1,
+      markers: [false, true], flex: 'flex', beside: true })
+    await page.getByRole('button', { name: 'Go to slide 3' }).click()
+    expect(await page.evaluate(() => window.thumbnailOwnerFixture.carousel.getIndex())).toBe(2)
+    const retired = await page.evaluate(() => {
+      const { carousel, root } = window.thumbnailOwnerFixture
+      carousel.unuse('thumbnails')
+      const status = {
+        markers: [root.classList.contains('carousel--thumbs-left'), root.classList.contains('carousel--thumbs-right')],
+        count: root.querySelectorAll('.carousel__thumbnails').length,
+      }
+      carousel.destroy()
+      return status
+    })
+    expect(retired).toEqual({ markers: [false, false], count: 0 })
+  })
+}

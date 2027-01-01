@@ -1,3 +1,5 @@
+import { captureNavigationFocus } from '../dom.js'
+
 /**
  * Thumbnails plugin — thumbnail strip for navigation.
  *
@@ -16,6 +18,7 @@ export function createThumbnails(options = {}) {
   let slideKeys = []
   let thumbImages = []
   let thumbSources = []
+  let thumbTargets = []
 
   const width = options.width ?? 60
   const height = options.height ?? 40
@@ -72,13 +75,20 @@ export function createThumbnails(options = {}) {
       return
     }
 
-    const root = container.getRootNode?.() ?? document
-    const focusedKey = slideKeys[thumbEls.indexOf(root.activeElement)]
-    container.replaceChildren()
+    const focus = captureNavigationFocus(container, thumbEls)
+    const previousTarget = thumbTargets[focus.index]
+    const previousContainer = container
+    focus.edit(() => previousContainer.replaceChildren())
+    if (ctx !== owner || container !== previousContainer) return
+    const redirected = focus.retiredRedirectIndex(thumbEls)
+    const restoreIndex = redirected >= 0 ? redirected : focus.index
+    const restoreTarget = redirected >= 0 ? thumbTargets[redirected] : previousTarget
     thumbEls = []
     thumbImages = []
     thumbSources = []
     slideKeys = slides.map(slideKey)
+    const slideElements = ctx.getSlideElements?.()
+    thumbTargets = slides.map((_, index) => slideElements?.[index] ?? ctx.getSlideElement?.(index))
     for (let i = 0; i < slides.length; i++) {
       const thumb = document.createElement('button')
       thumb.className = 'carousel__thumb'
@@ -96,9 +106,12 @@ export function createThumbnails(options = {}) {
     }
 
     updateActive()
-    if (focusedKey !== undefined && (!root.activeElement || root.activeElement === document.body)) {
-      const index = slideKeys.indexOf(focusedKey)
-      if (index >= 0) thumbEls[index].focus({ preventScroll: true })
+    if (ctx === owner && focus.index >= 0) {
+      // If the focused occurrence was removed, use the surviving selected
+      // destination. Legacy contexts without original wrappers keep their
+      // existing numeric fallback.
+      const retained = restoreTarget ? thumbTargets.indexOf(restoreTarget) : restoreIndex
+      focus.restore(thumbEls[retained] ?? thumbEls[ctx.getIndex()])
     }
   }
 
@@ -140,14 +153,18 @@ export function createThumbnails(options = {}) {
     destroy() {
       unsubs.forEach(fn => fn())
       unsubs = []
+      // Retire this strip's marker before DOM disconnection. A blur or
+      // disconnect callback can install a new thumbnails owner synchronously.
+      if (position === 'left' || position === 'right') {
+        ctx?.getRoot()?.classList.remove(`carousel--thumbs-${position}`)
+      }
       container?.remove()
-      const root = ctx?.getRoot()
-      root?.classList.remove('carousel--thumbs-left', 'carousel--thumbs-right')
       container = null
       thumbEls = []
       slideKeys = []
       thumbImages = []
       thumbSources = []
+      thumbTargets = []
       ctx = null
     },
   }

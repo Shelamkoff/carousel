@@ -1,6 +1,5 @@
 function optionsFor(options, fallback) {
-  const name = options.name === undefined ? fallback : options.name
-  const commitAt = options.commitAt === undefined ? 1 : options.commitAt
+  const { name = fallback, commitAt = 1 } = options
   if (typeof name !== 'string' || !name.trim()) throw new TypeError('Carousel: a surface transition needs a name')
   if (!Number.isFinite(commitAt) || commitAt < 0 || commitAt > 1) {
     throw new RangeError('Carousel: surface transition commitAt must be between 0 and 1')
@@ -27,7 +26,7 @@ export function createSurfaceCrossfade(options = {}) {
 /** A single outgoing page reveals the destination without an opaque cover. */
 export function createSurfacePageTurn(options = {}) {
   const definition = optionsFor(options, 'surface-page-turn')
-  const perspective = options.perspective === undefined ? 1200 : options.perspective
+  const { perspective = 1200 } = options
   if (!Number.isFinite(perspective) || perspective <= 0) {
     throw new RangeError('Carousel: surface page-turn perspective must be positive')
   }

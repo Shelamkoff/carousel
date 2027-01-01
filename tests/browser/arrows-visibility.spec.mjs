@@ -401,3 +401,187 @@ test('reduced motion makes both hiding and revealing immediate despite a long th
   })))
   expect(motion).toEqual([{ duration: '0s', running: false }, { duration: '0s', running: false }])
 })
+
+test('replacement arrows retain their own hover policy during custom arrow disconnection', async ({ page }) => {
+  test.setTimeout(30000)
+  await openFixture(page, '.arrows-host{--carousel-control-duration:0ms}')
+  let sequence = 0
+  for (const priorHide of [false, true]) for (const replacementHide of [false, true]) {
+    for (const direction of ['prev', 'next']) {
+      const id = 'gallery'
+      await page.mouse.move(4, 4)
+      const installed = await page.evaluate(async ({ priorHide, replacementHide, direction, sequence, id }) => {
+        const { Carousel, createArrows } = await import('/src/index.js')
+        const host = document.createElement('section')
+        host.id = id
+        host.className = 'arrows-host'
+        document.querySelector('#fixtures').append(host)
+        let carousel, context, replacement, armed = false, disconnected = 0
+        const tag = 'replacement-arrow-' + sequence
+        customElements.define(tag, class extends HTMLElement {
+          disconnectedCallback() {
+            if (!armed) return
+            armed = false
+            disconnected++
+            replacement = createArrows({ hideOnIdle: replacementHide, hideOnEdge: false })
+            carousel.use(replacement)
+          }
+        })
+        const prior = createArrows({ hideOnIdle: priorHide, hideOnEdge: false,
+          [direction + 'HTML']: `<${tag}></${tag}>` })
+        carousel = new Carousel(host, [1, 2, 3].map(index => ({ content: `<article>Slide ${index}</article>` })), {
+          loop: true, transitionDuration: 0,
+          plugins: [prior, { name: 'arrows-probe', install(ctx) { context = ctx } }],
+        })
+        window.arrowFixtures ??= {}
+        window.arrowFixtures[id] = { carousel, context, host, prior }
+        const viewport = context.getViewport()
+        const previousButtons = [...viewport.querySelectorAll('.carousel__arrow')]
+        armed = true
+        const removed = carousel.unuse('arrows')
+        const marker = viewport.classList.contains('carousel__viewport--arrows-on-hover')
+        return { removed, disconnected, marker, owner: carousel.getPlugin('arrows') === replacement,
+          oldRetired: previousButtons.every(button => !button.isConnected),
+          count: viewport.querySelectorAll('.carousel__arrow').length }
+      }, { priorHide, replacementHide, direction, sequence: sequence++, id })
+      expect(installed).toEqual({ removed: true, disconnected: 1, marker: replacementHide,
+        owner: true, oldRetired: true, count: 2 })
+      const gallery = controls(page)
+      if (replacementHide) await expectWithdrawn(page)
+      else await expectRevealed(page)
+      await gallery.viewport.hover()
+      await expectRevealed(page)
+      await gallery.next.click()
+      await expectIndex(page, 1)
+      await page.mouse.move(4, 4)
+      if (replacementHide) await expectWithdrawn(page)
+      else await expectRevealed(page)
+
+      // Actual keyboard focus must reveal the replacement controls and
+      // navigation must stay on the new owner without native viewport scroll.
+      await page.locator('#before').focus()
+      await page.keyboard.press('Tab')
+      await expect(gallery.prev).toBeFocused()
+      await expectRevealed(page)
+      await page.keyboard.press('Tab')
+      await expect(gallery.next).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expectIndex(page, 2)
+      expect((await state(page)).scrollLeft).toBe(0)
+      await page.keyboard.press('Tab')
+      await expect(page.locator('#after')).toBeFocused()
+      if (replacementHide) await expectWithdrawn(page)
+      else await expectRevealed(page)
+
+      const retired = await page.evaluate(id => {
+        const { carousel, context, prior } = window.arrowFixtures[id]
+        const viewport = context.getViewport()
+        carousel.unuse('arrows')
+        const removed = { marker: viewport.classList.contains('carousel__viewport--arrows-on-hover'),
+          count: viewport.querySelectorAll('.carousel__arrow').length }
+        carousel.use(prior)
+        const remounted = { marker: viewport.classList.contains('carousel__viewport--arrows-on-hover'),
+          count: viewport.querySelectorAll('.carousel__arrow').length, owner: carousel.getPlugin('arrows') === prior }
+        return { removed, remounted }
+      }, id)
+      expect(retired).toEqual({ removed: { marker: false, count: 0 },
+        remounted: { marker: priorHide, count: 2, owner: true } })
+      await page.evaluate(id => {
+        const fixture = window.arrowFixtures[id]
+        fixture.carousel.destroy()
+        fixture.host.remove()
+        delete window.arrowFixtures[id]
+      }, id)
+    }
+  }
+})
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  test(`arrows keep each factory's markup through independent native installation (${entry})`, async ({ page }) => {
+    await openFixture(page)
+    for (const mode of ['separate', 'shared', 'accessors']) {
+      await page.evaluate(async ({ entry, mode }) => {
+        const { Carousel, createArrows } = await import(entry)
+        const options = { prevHTML: '<span>First previous</span>', hideOnEdge: false }
+        const later = { prevHTML: '', nextHTML: '<span>Second next</span>', hideOnEdge: true }
+        const reads = { prevHTML: 0, nextHTML: 0 }
+        const first = createArrows(mode === 'accessors' ? {
+          hideOnEdge: false,
+          get prevHTML() { return ++reads.prevHTML === 1 ? options.prevHTML : later.prevHTML },
+          get nextHTML() { return ++reads.nextHTML === 1 ? undefined : later.nextHTML },
+        } : options)
+        const second = createArrows(mode === 'shared' ? Object.assign(options, later) : later)
+        const mountArrows = (id, plugin) => {
+          const host = document.createElement('section')
+          host.id = id
+          host.className = 'arrows-host'
+          document.querySelector('#fixtures').append(host)
+          const carousel = new Carousel(host, [{ content: '<article>First</article>' }, { content: '<article>Second</article>' }], {
+            transitionDuration: 0, plugins: [plugin],
+          })
+          return { host, carousel, plugin }
+        }
+        const a = mountArrows('first-arrows', first)
+        const b = mountArrows('second-arrows', second)
+        const clicks = []
+        for (const [label, { host }] of [['first', a], ['second', b]]) {
+          host.addEventListener('click', event => {
+            if (event.target.closest('.carousel__arrow')) clicks.push([label, event.isTrusted])
+          })
+        }
+        const read = ({ host }) => [...host.querySelectorAll('.carousel__arrow')].map(button => ({
+          text: button.textContent, name: button.getAttribute('aria-label'),
+          icon: button.classList.contains('carousel__arrow--default-icon'),
+          svg: !!button.querySelector('svg.carousel__arrow-icon'),
+          visible: button.style.display !== 'none',
+        }))
+        window.arrowMarkupProbe = { a, b, read, reads, clicks }
+      }, { entry, mode })
+      try {
+        const read = () => page.evaluate(() => {
+          const { a, b, read, reads, clicks } = window.arrowMarkupProbe
+          return { first: read(a), second: read(b), index: [a.carousel.getIndex(), b.carousel.getIndex()], reads, clicks }
+        })
+        const expectedFirst = [
+          { text: 'First previous', name: 'Previous slide', icon: false, svg: false, visible: true },
+          { text: '', name: 'Next slide', icon: true, svg: true, visible: true },
+        ]
+        const expectedSecond = [
+          { text: '', name: 'Previous slide', icon: false, svg: false, visible: false },
+          { text: 'Second next', name: 'Next slide', icon: false, svg: false, visible: true },
+        ]
+        const initial = await read()
+        expect(initial.first).toEqual(expectedFirst)
+        expect(initial.second).toEqual(expectedSecond)
+        for (const [id, index] of [['first-arrows', 0], ['second-arrows', 1]]) {
+          const arrow = controls(page, id)
+          await arrow.next.click()
+          expect((await read()).index[index]).toBe(1)
+          await arrow.prev.click()
+          expect((await read()).index[index]).toBe(0)
+        }
+        await page.evaluate(() => {
+          const { a } = window.arrowMarkupProbe
+          a.carousel.unuse(a.plugin.name)
+          a.carousel.use(a.plugin)
+        })
+        const restored = await read()
+        expect(restored.first).toEqual(expectedFirst)
+        expect(restored.second).toEqual(expectedSecond)
+        expect(restored.index).toEqual([0, 0])
+        expect(restored.clicks).toEqual([['first', true], ['first', true], ['second', true], ['second', true]])
+        const count = mode === 'accessors' ? 1 : 0
+        expect(restored.reads).toEqual({ prevHTML: count, nextHTML: count })
+      } finally {
+        await page.evaluate(() => {
+          const { a, b } = window.arrowMarkupProbe
+          a.carousel.destroy()
+          b.carousel.destroy()
+          a.host.remove()
+          b.host.remove()
+          delete window.arrowMarkupProbe
+        })
+      }
+    }
+  })
+}

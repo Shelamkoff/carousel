@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Carousel } from '../src/Carousel.js'
 import { createAutoplay } from '../src/plugins/autoplay.js'
 import { createParallax } from '../src/plugins/parallax.js'
+import { createThumbnails } from '../src/plugins/thumbnails.js'
 import { Element } from '../tests/fixture-element.js'
 
 const globalKeys = ['HTMLElement', 'document', 'window', 'ResizeObserver', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame']
@@ -99,6 +100,63 @@ test('rollback consumes asynchronous cleanup rejection while preserving the inst
   await Promise.resolve()
   assert.equal(carousel.getPlugin('failed-install'), undefined)
 })
+
+for (const hook of ['throw', 'async']) {
+  for (const logger of ['normal', 'throws', 'rejects', 'thenable']) {
+    test(`destroy keeps cleaning remaining plugins when reporting fails (${hook}, ${logger})`, async t => {
+      const events = new EventTarget()
+      const cleanup = []
+      const reported = []
+      let hits = 0, adopted = 0
+      const listener = () => hits++
+      const failure = new Error('ordinary plugin cleanup failure')
+      const loggerFailure = new Error('application logger failure')
+      const good = {
+        name: 'good',
+        install() { events.addEventListener('ping', listener) },
+        destroy() { cleanup.push('good'); events.removeEventListener('ping', listener) },
+      }
+      const bad = {
+        name: 'bad',
+        install() {},
+        destroy() {
+          cleanup.push('bad')
+          if (hook === 'throw') throw failure
+          return Promise.reject(failure)
+        },
+      }
+      const { carousel, host } = mount(t, [good, bad])
+      t.mock.method(console, 'error', function (message, error) {
+        reported.push({ message, error, receiver: this })
+        if (logger === 'throws') throw loggerFailure
+        if (logger === 'rejects') return Promise.reject(loggerFailure)
+        if (logger === 'thenable') return { then(resolve, reject) { adopted++; reject(loggerFailure) } }
+      })
+      events.dispatchEvent(new Event('ping'))
+      try {
+        assert.doesNotThrow(() => carousel.destroy())
+        carousel.destroy()
+        events.dispatchEvent(new Event('ping'))
+        await new Promise(resolve => setImmediate(resolve))
+        assert.deepEqual(cleanup, ['bad', 'good'])
+        assert.equal(hits, 1)
+        assert.equal(host.querySelector('.carousel'), null)
+        assert.equal(reported.length, 1)
+        assert.equal(reported[0].message, 'Carousel: plugin "bad" failed to destroy')
+        assert.equal(reported[0].receiver, console)
+        if (hook === 'throw') assert.equal(reported[0].error, failure)
+        else assert.match(reported[0].error.message, /destroy\(\) must be synchronous/)
+        assert.equal(adopted, logger === 'thenable' ? 1 : 0)
+
+        const replacement = mount(t).carousel
+        assert.equal(replacement.use(good), replacement, 'the remaining plugin is reusable')
+        assert.equal(replacement.unuse(good.name), true)
+      } finally {
+        events.removeEventListener('ping', listener)
+      }
+    })
+  }
+}
 
 test('point reset scopes are immutable and full rebuilds retain the unscoped contract', t => {
   const { carousel } = mount(t)
@@ -480,3 +538,142 @@ for (const count of [0, 2]) {
     assert.deepEqual(changes, [], 'settling the reset must not emit a navigation change')
   })
 }
+
+for (const action of ['update', 'destroy']) {
+  for (const read of [2, 3]) {
+    test(`a cover renderer retired during callable lookup (${action}, read ${read}) is not invoked`, t => {
+      const { carousel, host } = mount(t)
+      let reads = 0
+      let retired = false
+      let staleRenders = 0
+      let disposals = 0
+      let receiver = true
+      let instance
+      const transition = { name: 'accessor-cover', create() {
+        instance = {
+          get render() {
+            if (++reads === read) {
+              retired = true
+              if (action === 'update') carousel.update({ gap: 17, transition: 'slide', transitionDuration: 0 })
+              else carousel.destroy()
+            }
+            return function () {
+              receiver &&= this === instance
+              if (retired) staleRenders++
+            }
+          },
+          destroy() { receiver &&= this === instance; disposals++ },
+        }
+        return instance
+      } }
+      carousel.update({ transition })
+      const completions = []
+      const errors = []
+      carousel.on('transition:end', value => completions.push(value.index))
+      carousel.on('transition:error', value => errors.push(value.error))
+      carousel.next()
+      frame(50)
+      assert.equal(reads, read)
+      assert.equal(disposals, 1)
+      assert.equal(staleRenders, 0)
+      assert.equal(receiver, true)
+      assert.equal(host.querySelector('.carousel__transition'), null)
+      assert.deepEqual(completions, [])
+      assert.deepEqual(errors, [])
+      if (action === 'update') {
+        carousel.goTo(2)
+        assert.equal(carousel.getIndex(), 2)
+        assert.deepEqual(completions, [2])
+      }
+    })
+  }
+}
+
+test('core and owned event subscriptions dispatch detached callbacks and retain bound identity', t => {
+  const { carousel } = mount(t)
+  let context
+  carousel.use({ name: 'receiver-check', install(ctx) { context = ctx } })
+  const trace = [], boundCalls = []
+  const listener = name => function ({ slidesPerView }) { trace.push([name, this, slidesPerView]) }
+  const owner = {
+    receive({ slidesPerView }) { boundCalls.push([this, slidesPerView]) },
+  }
+  const bound = owner.receive.bind(owner)
+  const coreOn = listener('core:on'), pluginOn = listener('plugin:on')
+  const coreOff = carousel.on('resize', coreOn)
+  carousel.once('resize', listener('core:once'))
+  const pluginOff = context.on('resize', pluginOn)
+  context.once('resize', listener('plugin:once'))
+  carousel.on('resize', bound)
+  carousel.once('resize', bound)
+  context.on('resize', bound)
+  context.once('resize', bound)
+  carousel.off('resize', owner.receive)
+  context.emit('resize', { slidesPerView: 2 })
+  assert.deepEqual(trace, [
+    ['core:on', undefined, 2], ['core:once', undefined, 2],
+    ['plugin:on', undefined, 2], ['plugin:once', undefined, 2],
+  ])
+  assert.deepEqual(boundCalls, Array.from({ length: 4 }, () => [owner, 2]))
+  carousel.off('resize', bound)
+  carousel.off('resize', coreOn)
+  coreOff(); coreOff()
+  context.emit('resize', { slidesPerView: 3 })
+  assert.deepEqual(trace.at(-1), ['plugin:on', undefined, 3])
+  assert.equal(trace.length, 5)
+  assert.deepEqual(boundCalls.at(-1), [owner, 3])
+  assert.equal(boundCalls.length, 5)
+  pluginOff(); pluginOff()
+  carousel.unuse('receiver-check')
+  context.emit('resize', { slidesPerView: 4 })
+  assert.equal(trace.length, 5)
+  assert.equal(boundCalls.length, 5)
+})
+
+test('thumbnail teardown retires its own layout marker before a replacement installs', t => {
+  for (const before of ['bottom', 'left', 'right']) for (const after of ['bottom', 'left', 'right']) {
+    const { carousel, host } = mount(t, [createThumbnails({ position: before })])
+    const root = host.querySelector('.carousel')
+    const retiring = root.querySelector('.carousel__thumbnails')
+    const remove = retiring.remove.bind(retiring)
+    const replacement = createThumbnails({ position: after })
+    let removals = 0
+    retiring.remove = () => {
+      removals++
+      remove()
+      carousel.use(replacement)
+    }
+    assert.equal(carousel.unuse('thumbnails'), true)
+    assert.equal(removals, 1)
+    assert.equal(carousel.getPlugin('thumbnails'), replacement)
+    assert.equal(retiring.parentNode, null)
+    assert.deepEqual(['left', 'right'].filter(side => root.classList.contains('carousel--thumbs-' + side)),
+      after === 'bottom' ? [] : [after], before + ' -> ' + after)
+    assert.equal(root.children.filter(child => child.classList.contains('carousel__thumbnails')).length, 1)
+    carousel.unuse('thumbnails')
+    assert.equal(root.querySelector('.carousel__thumbnails'), null)
+    assert.equal(root.classList.contains('carousel--thumbs-left'), false)
+    assert.equal(root.classList.contains('carousel--thumbs-right'), false)
+    carousel.destroy()
+  }
+})
+
+test('retired plugin render requests return false while current context returns booleans', async t => {
+  const { carousel } = mount(t)
+  let context
+  const plugin = { name: 'render-result', install(value) { context = value } }
+  carousel.use(plugin)
+  assert.equal(context.renderSlide(0), true)
+  assert.equal(context.renderSlide(-1), false)
+  const retired = context
+  const queued = Promise.resolve().then(() => retired.renderSlide(0))
+  carousel.unuse(plugin.name)
+  carousel.use(plugin)
+  assert.equal(await queued, false)
+  assert.equal(retired.renderSlide(0), false)
+  assert.equal(retired.startContinuousScroll(30), null)
+  assert.equal(retired.next(), undefined)
+  assert.equal(context.renderSlide(0), true)
+  carousel.destroy()
+  assert.equal(context.renderSlide(0), false)
+})

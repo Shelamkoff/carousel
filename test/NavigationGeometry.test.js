@@ -258,3 +258,56 @@ test('legacy slideWidth affects promotion only, preserving wrap positions for ov
   const nodes = Array.from({ length: 4 }, (_, index) => ({ dataset: { index: String(index) }, style: {} }))
   assert.deepEqual(engine.getSlots(nodes, 50, 300, 150).map(slot => slot.x), [-50, 50, 150, 250])
 })
+
+test('long custom spacing does not hide a visible occurrence across the loop boundary', () => {
+  const slides = [{ offset: 0, size: 100 }, { offset: 800, size: 180 }, { offset: 900, size: 100 }]
+  const loopLength = 1000
+  const viewportSize = 400
+  const model = custom({ slides, loopLength }, { viewportSize })
+  const descriptors = slides.map((_, index) => ({ index }))
+  const positions = [0, 400, 600, 601, 700, 799, 800, 900, 999, -300, 1700]
+  for (const position of positions) {
+    const normalized = ((position % loopLength) + loopLength) % loopLength
+    const expected = slides.flatMap((slide, index) => [0, 1].map(cycle => ({
+      index, offset: slide.offset + cycle * loopLength - normalized, size: slide.size, cycle,
+    }))).filter(slot => slot.offset < viewportSize && slot.offset + slot.size > 0)
+    const actual = model.getSlots(descriptors, position, true)
+      .filter(slot => slot.offset < viewportSize && slot.offset + slot.size > 0)
+    assert.deepEqual(actual.map(({ index, size, offset }) => ({ index, size, offset })),
+      expected.map(({ index, size, offset }) => ({ index, size, offset })), `position ${position}`)
+    for (const [index, slot] of actual.entries()) {
+      assert.equal(slot.progress, slot.index + expected[index].cycle * slides.length - model.logicalPosition(position, true))
+      assert.equal(slot.isCopy, false)
+    }
+  }
+})
+
+test('a genuinely clipped final page does not consume its preceding snap', () => {
+  const size = 320 / 3
+  const slides = Array.from({ length: 4 }, (_, index) => ({ offset: index * size, size }))
+  const options = { viewportSize: 320 }
+  const exactFit = custom({ slides }, options)
+  assert.equal(exactFit.lastIndex, 1)
+  assert.equal(exactFit.maxPosition, size)
+  for (const model of [
+    custom({ slides, maxPosition: size + .00001 }, options),
+    custom({ slides: slides.map((slide, i) => i === 3 ? { ...slide, size: size + .00001 } : slide) }, options),
+  ]) {
+    assert.equal(model.lastIndex, 2)
+    assert.equal(model.positionToIndex(size), 1)
+    assert.equal(model.positionToIndex(model.maxPosition), 2)
+  }
+})
+
+test('measured equal cards have the same finite page count as their uniform layout', () => {
+  for (const viewportSize of [250, 320, 375, 768]) {
+    for (const visible of [3, 5, 6, 7]) {
+      for (const count of [7, 10, 12, 15]) {
+        const size = viewportSize / visible
+        const slides = Array.from({ length: count }, (_, i) => ({ offset: i * size, size }))
+        const model = custom({ slides }, { viewportSize, slidesPerView: visible })
+        assert.equal(model.lastIndex, count - visible, `${count} cards, ${visible} visible at ${viewportSize}px`)
+      }
+    }
+  }
+})

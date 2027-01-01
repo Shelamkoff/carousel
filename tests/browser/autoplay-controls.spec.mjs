@@ -6,7 +6,9 @@ test.beforeEach(async ({ page }) => {
   const errors = []
   pageErrors.set(page, errors)
   page.on('pageerror', error => errors.push(error.message))
-  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  // Stop the clock before navigation so a slow load cannot pass the target.
+  await page.clock.install({ time: new Date('2025-12-31T23:59:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.route('**/__autoplay_controls__', route => route.fulfill({
     contentType: 'text/html',
     body: `<!doctype html><html><head>
@@ -16,7 +18,6 @@ test.beforeEach(async ({ page }) => {
     </head><body><div id="controls-host"></div><button id="outside-control">Outside carousel</button></body></html>`,
   }))
   await page.goto('/__autoplay_controls__')
-  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
 })
 
 test.afterEach(async ({ page }) => {
@@ -52,12 +53,19 @@ const readState = page => page.evaluate(() => ({
 
 for (const order of ['no-swipe', 'autoplay-first', 'swipe-first']) {
   test(`pointer release does not count transition or snapback time with ${order}`, async ({ page }) => {
+    // Playwright's clock delivers animation frames at multiples of 16 ms.
+    // Align the end of the snapback before mounting so the 610 ms check
+    // always includes its last frame, regardless of navigation timing.
+    const releaseAt = 1050
+    const duration = 600
+    const start = await page.evaluate(() => performance.now())
+    await page.clock.runFor((16 - (start + releaseAt + duration) % 16) % 16)
     await mount(page, {
       swipe: order !== 'no-swipe', swipeFirst: order === 'swipe-first',
       autoplay: { pauseOnHover: false, pauseOnFocus: false, pauseOnInteraction: false },
-      options: { transitionDuration: 600 },
+      options: { transitionDuration: duration },
     })
-    await page.clock.runFor(1050)
+    await page.clock.runFor(releaseAt)
     expect(await readState(page)).toMatchObject({ paused: true, running: false, remaining: 1000 })
     const phase = await page.evaluate(() => {
       const viewport = document.querySelector('#controls-host .carousel__viewport')
@@ -68,7 +76,10 @@ for (const order of ['no-swipe', 'autoplay-first', 'swipe-first']) {
     })
     expect(phase).toBe('animation')
     expect(await readState(page)).toMatchObject({ paused: true, running: false, remaining: 1000 })
-    await page.clock.runFor(610)
+    const beforeSettlement = order === 'no-swipe' ? 1000 + duration - releaseAt - 1 : duration - 1
+    await page.clock.runFor(beforeSettlement)
+    expect(await readState(page)).toMatchObject({ paused: true, running: false, remaining: 1000 })
+    await page.clock.runFor(610 - beforeSettlement)
     expect(await page.evaluate(() => window.controlsFixture.carousel.getRenderState().phase)).toBe('idle')
     const settled = await readState(page)
     expect(settled.running).toBe(true)
@@ -261,3 +272,199 @@ test('autoplay progress excludes slide transition time and starts a new display 
   expect(state.remaining).toBeLessThanOrEqual(1000)
   await expect(page.locator('.carousel__counter')).toHaveText('2 / 7')
 })
+
+test('a slide stopping pointerup propagation cannot leave swipe or autoplay suspended', async ({ page }) => {
+  await mount(page, {
+    autoplay: { pauseOnInteraction: false, pauseOnHover: false, pauseOnFocus: false },
+  })
+  await page.evaluate(() => {
+    const slide = document.querySelector('#controls-host article')
+    const pointer = { pointerId: 7, button: 0, pointerType: 'mouse', isPrimary: true, bubbles: true, clientY: 100 }
+    slide.addEventListener('pointerup', event => event.stopPropagation())
+    for (const [type, clientX] of [['pointerdown', 320], ['pointermove', 120], ['pointerup', 120]]) {
+      slide.dispatchEvent(new PointerEvent(type, { ...pointer, clientX }))
+    }
+  })
+  await page.clock.runFor(32)
+  expect(await readState(page)).toMatchObject({ running: true, paused: false, index: 1 })
+})
+
+test('same-count replacement resets autoplay but pure size and metadata changes keep the deadline', async ({ page }) => {
+  await mount(page, { autoplay: { pauseOnHover: false, pauseOnFocus: false }, options: { transitionDuration: 0 } })
+  await page.clock.runFor(600)
+  expect((await readState(page)).remaining).toBe(400)
+  await page.evaluate(() => {
+    const { carousel } = window.controlsFixture
+    carousel.update({ gap: 12 })
+    carousel.updateSlide(0, { meta: { title: 'Edited title' } })
+  })
+  expect((await readState(page)).remaining).toBe(400)
+  await page.evaluate(() => {
+    const { carousel } = window.controlsFixture
+    carousel.setSlides(Array.from({ length: 7 }, (_, index) => ({ id: index, content: 'New ' + index })))
+  })
+  expect((await readState(page)).remaining).toBe(1000)
+  await page.clock.runFor(999)
+  expect((await readState(page)).index).toBe(0)
+  await page.clock.runFor(1)
+  expect((await readState(page)).index).toBe(1)
+})
+
+test('formatter-triggered collection replacement leaves the latest counter and accessible label', async ({ page }) => {
+  await mount(page, { autoplay: false, count: 3 })
+  await page.evaluate(() => {
+    const { carousel, controls } = window.controlsFixture
+    let replaced = false
+    controls.update({ formatCounter(current, total) {
+      if (!replaced) {
+        replaced = true
+        carousel.setSlides(Array.from({ length: 5 }, (_, index) => ({ content: 'New ' + index })))
+      }
+      return `${current}/${total}`
+    } })
+  })
+  const counter = page.locator('.carousel__counter')
+  await expect(counter).toHaveText('1/5')
+  await expect(counter).toHaveAttribute('aria-label', 'Slide 1 / 5')
+})
+
+for (const treeMode of ['light', 'open', 'closed']) for (const fallback of [false, true]) {
+  test(`moving live autoplay controls retains keyboard focus and the countdown (${treeMode}, ${fallback ? 'fallback' : 'native'} move)`, async ({ page }) => {
+    await page.evaluate(async ({ treeMode, fallback }) => {
+      const { Carousel, createAutoplay, createControls } = await import('/src/index.js')
+      const wrapper = document.querySelector('#controls-host')
+      const tree = treeMode === 'light' ? wrapper : wrapper.attachShadow({ mode: treeMode })
+      if (treeMode !== 'light') {
+        const stylesheet = document.createElement('link')
+        stylesheet.rel = 'stylesheet'
+        stylesheet.href = '/styles/carousel.css'
+        tree.appendChild(stylesheet)
+      }
+      const host = tree.appendChild(document.createElement('div'))
+      host.style.width = '500px'
+      const autoplay = createAutoplay({ interval: 1000, pauseOnHover: false, pauseOnFocus: true, pauseOnInteraction: false })
+      const controls = createControls({ position: 'below' })
+      const carousel = new Carousel(host, ['First', 'Second', 'Third'].map(content => ({ content })), {
+        loop: true, transitionDuration: 0, plugins: [autoplay, controls],
+      })
+      const button = host.querySelector('.carousel__play-pause')
+      const group = host.querySelector('.carousel__controls')
+      const root = group.parentElement
+      const viewport = host.querySelector('.carousel__viewport')
+      if (fallback) for (const parent of [root, viewport]) Object.defineProperty(parent, 'moveBefore', { value: undefined })
+      window.controlsFixture = { carousel, autoplay, controls, host, button, group, root, viewport }
+    }, { treeMode, fallback })
+    const inspect = () => page.evaluate(() => {
+      const { carousel, autoplay, host, button, group, root, viewport } = window.controlsFixture
+      return { same: host.querySelector('.carousel__play-pause') === button,
+        focused: button.getRootNode().activeElement === button,
+        outside: document.activeElement === document.querySelector('#outside-control'),
+        position: group.parentElement === root ? 'below' : group.parentElement === viewport ? 'overlay' : 'unknown',
+        index: carousel.getIndex(), ...autoplay.getState() }
+    })
+    await page.clock.runFor(250)
+    await page.evaluate(() => window.controlsFixture.button.focus())
+    const before = await inspect()
+    expect(before).toMatchObject({ focused: true, same: true, position: 'below', active: true, paused: true, running: false, index: 0 })
+    expect(before.remaining).toBeLessThan(1000)
+    for (const position of ['overlay', 'below']) {
+      await page.evaluate(position => window.controlsFixture.controls.update({ position }), position)
+      expect(await inspect()).toMatchObject({ focused: true, same: true, position, active: true, paused: true,
+        running: false, index: 0, remaining: before.remaining })
+      await page.clock.runFor(1100)
+      expect(await inspect()).toMatchObject({ focused: true, same: true, index: 0, remaining: before.remaining, paused: true, running: false })
+    }
+    if (fallback) {
+      // A host can intentionally place focus elsewhere during native blur.
+      // Reparenting must never pull it back to the carousel.
+      await page.evaluate(() => {
+        const { button, controls } = window.controlsFixture
+        button.addEventListener('blur', () => document.querySelector('#outside-control').focus(), { once: true })
+        controls.update({ position: 'overlay' })
+      })
+      expect(await inspect()).toMatchObject({ focused: false, outside: true, same: true, position: 'overlay', paused: false, running: true })
+    } else await page.evaluate(() => document.querySelector('#outside-control').focus())
+    await page.clock.runFor(before.remaining + 1)
+    expect(await inspect()).toMatchObject({ focused: false, outside: true, index: 1, same: true })
+  })
+}
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const loop of [false, true]) {
+    for (const orientation of ['horizontal', 'vertical']) {
+      test(`controls option snapshots keep nested partial updates: ${entry} loop=${loop} ${orientation}`, async ({ page }) => {
+        const result = await page.evaluate(async ({ entry, loop, orientation }) => {
+          const { Carousel, createControls } = await import(entry)
+          const host = document.querySelector('#controls-host')
+          const controls = createControls({ labels: { counter: 'Initial' } })
+          const slides = ['A', 'B', 'C'].map(content => ({ content }))
+          const carousel = new Carousel(host, slides, {
+            loop, orientation, viewportHeight: 180, transitionDuration: 0, plugins: [controls],
+          })
+          window.controlsFixture = { carousel, controls, host }
+          const counter = host.querySelector('.carousel__counter')
+          const group = host.querySelector('.carousel__controls')
+          const snapshot = () => ({
+            hidden: counter.hidden,
+            groupHidden: group.hidden,
+            label: counter.getAttribute('aria-label'),
+            text: counter.textContent,
+            overlay: group.parentElement === host.querySelector('.carousel__viewport'),
+          })
+
+          controls.update({ counter: false, labels: { counter: 'Nested' } })
+          controls.update({ position: 'overlay', formatCounter: (i, n) => `${i} of ${n}` })
+          const plain = snapshot()
+
+          controls.update({ counter: true, position: 'below', labels: { counter: 'Initial' }, formatCounter: undefined })
+          let nested, reads = 0
+          controls.update({
+            get position() {
+              reads++
+              controls.update({ counter: false, labels: { counter: 'Nested' } })
+              nested = snapshot()
+              return 'overlay'
+            },
+            formatCounter: (i, n) => `${i} of ${n}`,
+          })
+          const reentrant = snapshot()
+
+          let labelReads = 0
+          controls.update({
+            get labels() { return ++labelReads === 1 ? { counter: 'Snapshot' } : undefined },
+          })
+          const labels = snapshot()
+
+          let entryReads = 0
+          controls.update({
+            labels: {
+              get controls() {
+                entryReads++
+                controls.update({ labels: { counter: 'Latest' }, position: 'below' })
+                return 'Group'
+              },
+            },
+            counter: undefined,
+            formatCounter: undefined,
+          })
+          const labelEntry = snapshot()
+          const groupLabel = group.getAttribute('aria-label')
+          controls.update({ counter: null, labels: { counter: undefined } })
+          const afterReset = snapshot()
+          return { plain, nested, reentrant, labels, labelEntry, groupLabel, afterReset, reads, labelReads, entryReads }
+        }, { entry, loop, orientation })
+        const expected = { hidden: true, groupHidden: true, label: 'Nested 1 / 3', text: '1 of 3', overlay: true }
+        expect(result.plain).toEqual(expected)
+        expect(result.nested).toEqual({ ...expected, text: '1 / 3', overlay: false })
+        expect(result.reentrant).toEqual(expected)
+        expect(result.labels).toEqual({ ...expected, label: 'Snapshot 1 / 3' })
+        expect(result.labelEntry).toEqual({
+          hidden: false, groupHidden: false, label: 'Latest 1 / 3', text: '1 / 3', overlay: false,
+        })
+        expect(result.afterReset).toEqual(result.labelEntry)
+        expect(result.groupLabel).toBe('Group')
+        expect([result.reads, result.labelReads, result.entryReads]).toEqual([1, 1, 1])
+      })
+    }
+  }
+}

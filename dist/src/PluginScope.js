@@ -54,7 +54,11 @@ export function createPluginScope(events, commands, isCurrentEvent = () => true)
     'updateSlide', 'moveSlide', 'setSlides', 'refresh', 'goToAfterDrag', 'snapBack',
     'stopAnimation', 'startContinuousScroll', 'setPosition', 'setPositionDrag', 'renderSlide', 'refreshLayout']) {
     const command = context[name]
-    context[name] = (...args) => closed ? (name === 'startContinuousScroll' ? null : undefined) : command(...args)
+    context[name] = (...args) => {
+      if (!closed) return command(...args)
+      if (name === 'startContinuousScroll') return null
+      if (name === 'renderSlide') return false
+    }
   }
   Object.freeze(context)
   return {

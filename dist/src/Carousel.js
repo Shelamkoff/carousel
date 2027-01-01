@@ -1,14 +1,14 @@
 import { EventBus } from '@shelamkoff/event-bus'
 import { SlideManager } from './SlideManager.js'
 import { validateSlide, validateSlides } from './slideData.js'
-import { DEFAULTS, validateResolvedOptions, validateOptionsTree } from './options.js'
+import { DEFAULTS, validateResolvedOptions, validateOptionsTree, snapshotBreakpoints } from './options.js'
 import { createPluginScope } from './PluginScope.js'
 import { createRenderState } from './renderState.js'
 import { FadeTransition } from './transitions/FadeTransition.js'
 import { TrackRenderer } from './TrackRenderer.js'
 import { LoopEngine } from './LoopEngine.js'
 import { BreakpointManager } from './BreakpointManager.js'
-import { isHTMLElement } from './dom.js'
+import { isHTMLElement, listenMediaQuery } from './dom.js'
 import { synchronous } from './synchronous.js'
 import { getNavigationTarget, getPageTargets } from './navigation.js'
 import { getLayoutSizing } from './layouts.js'
@@ -17,9 +17,13 @@ import { SurfaceTransition, isSurfaceTransition } from './transitions/SurfaceTra
 
 const ownedPluginInstances = new WeakSet()
 
-function reportCleanupError(message, error) {
-  try { Promise.resolve(console.error(message, error)).catch(() => {}) }
-  catch { /* Continue releasing the remaining plugin and DOM resources. */ }
+// Once teardown begins, diagnostics must not interrupt release or create a
+// secondary unhandled rejection, even if the application replaces its logger.
+function reportTeardownError(message, error) {
+  try {
+    const result = console.error(message, error)
+    if (result !== undefined) void Promise.resolve(result).catch(() => {})
+  } catch { /* continue releasing the carousel */ }
 }
 
 /**
@@ -31,6 +35,7 @@ function reportCleanupError(message, error) {
  */
 export class Carousel {
   #events = new EventBus()
+  #onceByHandler = new WeakMap()
   #slideManager
   #trackRenderer
   /** @type {LoopEngine | null} */
@@ -59,13 +64,18 @@ export class Carousel {
   #installingPluginNames = new Set()
   #navigationEpoch = 0
   #selectedIndex = 0
+  #pendingCustomStart = false
   #notifying = false
   #rebuilding = false
   #pendingSelection = null
   #queuedNavigation = null
   #focusHandler = null
   #focusRequest = null
+  // Oversized content can require a coordinate beyond the usual snap range.
+  // Keep the focused logical slide selected; #position remains the only coordinate.
+  #withinSlideFocusIndex = null
   #renderState = null
+  #removeMotionPreference = null
   #renderSerial = 0
   #resetSerial = 0
   #activeReset = null
@@ -113,8 +123,9 @@ export class Carousel {
       // During initial build consumers cannot subscribe yet, so the renderer
       // reports eager render failures to console. Later failures use events.
       this.#buildDOM()
-      this.#trackRenderer.onRenderError((index, error) => {
-        this.#events.emit('slide:error', { index, error })
+      this.#observeMotionPreference()
+      this.#trackRenderer.onRenderError((index, error, details) => {
+        this.#events.emit('slide:error', { index, error, ...details })
       })
       this.#trackRenderer.onLayoutError((name, error) => {
         this.#dispatchEvents(() => this.#events.emit('layout:error', { name, error }))
@@ -158,11 +169,14 @@ export class Carousel {
     this.#initLoop()
     const count = this.#slideManager.getSlideCount()
     const startIndex = opts.startIndex ?? 0
+    // A finite custom model may validly measure zero when its host is not
+    // visible yet. Its eventual physical lastIndex is not known at that time.
+    this.#pendingCustomStart = count > 0 && !this.#loop && this.#unmeasurableCustomGeometry()
     this.#selectedIndex = count === 0
       ? 0
       : this.#loop
         ? startIndex % count
-        : Math.min(startIndex, this.#maxIndex())
+        : Math.min(startIndex, this.#pendingCustomStart ? count - 1 : this.#maxIndex())
     this.#position = this.#geometry.indexToPosition(this.#selectedIndex, !!this.#loop)
     this.#render()
 
@@ -258,9 +272,45 @@ export class Carousel {
         this.#applyResize(this.#pendingResizeStep ?? this.#step())
         if (!current() || this.#navigationEpoch !== epoch) return
       }
-      this.#navigate(Number(slide.dataset.index), undefined, undefined, undefined, 0)
-      if (current()) { viewport.scrollLeft = 0; viewport.scrollTop = 0 }
+      const index = Number(slide.dataset.index)
+      const oversized = () => this.#geometry?.slides[index]?.size > this.#geometry.viewportSize
+      if (!oversized() || this.getIndex() !== index) {
+        this.#navigate(index, undefined, undefined, undefined, 0)
+      }
+      if (!current()) return
+      viewport.scrollLeft = 0
+      viewport.scrollTop = 0
+      // The snap reveals the card, but a very wide/tall card may still clip
+      // its focused child. Move the same physical position within that card,
+      // not the browser's independent native overflow scroll.
+      if (oversized() && this.getIndex() === index && !this.#queuedNavigation
+        && this.#navigationEpoch <= epoch + 1 && !this.#animating && !this.#scrollMotion) {
+        this.#revealWithinSlide(index, viewport, slide, focused, size, start, end)
+      }
     })
+  }
+
+  #revealWithinSlide(index, viewport, slide, focused, size, start, end) {
+    const bounds = viewport.getBoundingClientRect()
+    const card = slide.getBoundingClientRect()
+    const control = focused.getBoundingClientRect()
+    if (bounds[size] <= 0 || card[size] <= bounds[size]) return
+    // Align only as much as required, keeping the visible window within the
+    // focused card. The ratio also handles scaled ancestor CSS coordinates.
+    let delta = 0
+    if (control[size] > bounds[size]) {
+      // For a child larger than the viewport, reveal the overlapping edge.
+      if (control[end] <= bounds[start]) delta = control[end] - bounds[end]
+      else if (control[start] >= bounds[end]) delta = control[start] - bounds[start]
+    } else if (control[start] < bounds[start]) delta = control[start] - bounds[start]
+    else if (control[end] > bounds[end]) delta = control[end] - bounds[end]
+    if (Math.abs(delta) <= 0.5) return
+    const inside = Math.max(card[start] - bounds[start], Math.min(delta, card[end] - bounds[end]))
+    const offset = inside * this.#geometry.viewportSize / bounds[size]
+    if (!Number.isFinite(offset) || Math.abs(offset) <= 1e-9) return
+    this.#withinSlideFocusIndex = index
+    this.#position += offset
+    this.#render()
   }
 
   /** @param {number} [previousStep] @param {number} [targetIndex] */
@@ -271,8 +321,9 @@ export class Carousel {
     if (this.#destroyed || this.#navigationEpoch !== epoch) return
     this.#pendingResize = false
     this.#pendingResizeStep = null
+    const reconcileCopies = !!this.#resolvedOptions.geometry || this.#trackRenderer.expandCopyCapacityChanged()
     const apply = () => {
-      if (this.#resolvedOptions.geometry) {
+      if (reconcileCopies) {
         // Physical measurements may change both snap points and copy coverage.
         // Reconcile retained content after retiring any frame-owned styles.
         this.#resetRender()
@@ -282,28 +333,40 @@ export class Carousel {
       }
       this.#initLoop()
       this.#selectedIndex = idx
-      this.#position = this.#geometry.indexToPosition(idx, !!this.#loop)
-      if (logical !== null && this.#geometry.count) {
-        // Keep the fractional location when responsive measurements change.
-        // This also works for unequal physical distances between snap points.
-        const lower = Math.min(Math.floor(logical), this.#geometry.count - 1)
-        const start = this.#geometry.snapPoints[lower]
-        const end = this.#geometry.snapPoints[lower + 1] ?? this.#geometry.loopLength
-        this.#position = start + (end - start) * (logical - lower)
-      }
+      this.#restoreResponsivePosition(idx, logical)
       if (!this.#render()) return
       this.#selectedIndex = this.getIndex()
       this.#rebuilding = false
       this.#events.emit('resize', { slidesPerView: this.#resolvedOptions.slidesPerView ?? 1 })
     }
-    if (this.#resolvedOptions.geometry) this.#dispatchEvents(apply, true)
+    if (reconcileCopies) this.#dispatchEvents(apply, true)
     else apply()
+  }
+
+  #restoreResponsivePosition(index, logical) {
+    this.#position = this.#geometry.indexToPosition(index, !!this.#loop)
+    if (logical === null || !this.#geometry.count) return
+    // Keep the fractional location when responsive measurements change.
+    // This also works for unequal physical distances between snap points.
+    const lower = Math.min(Math.floor(logical), this.#geometry.count - 1)
+    const start = this.#geometry.snapPoints[lower]
+    const end = this.#geometry.snapPoints[lower + 1] ?? this.#geometry.loopLength
+    this.#position = start + (end - start) * (logical - lower)
   }
 
   /** @returns {number} resolved slidesPerScroll */
   #perScroll() {
     const raw = this.#resolvedOptions.slidesPerScroll ?? 1
     return raw === 'auto' ? Math.max(1, Math.floor(this.#resolvedOptions.slidesPerView ?? 1)) : raw
+  }
+
+  #observeMotionPreference() {
+    const view = this.#container?.ownerDocument?.defaultView ?? window
+    const preference = view.matchMedia?.('(prefers-reduced-motion: reduce)')
+    if (!preference?.addEventListener && !preference?.addListener) return
+    // A preference change needs a current render snapshot even while idle.
+    // Reuse the same position, phase and geometry; no navigation or layout.
+    this.#removeMotionPreference = listenMediaQuery(preference, () => this.#emitRenderSnapshot())
   }
 
   /** Respect reduced-motion preferences without changing configured durations. */
@@ -315,6 +378,7 @@ export class Carousel {
   }
 
   #initLoop() {
+    this.#withinSlideFocusIndex = null
     this.#geometry = this.#trackRenderer.getNavigationGeometry()
     const N = this.#slideManager.getSlideCount()
     if (this.#resolvedOptions.loop && N > 0) {
@@ -322,6 +386,11 @@ export class Carousel {
     } else {
       this.#loop = null
     }
+  }
+
+  #unmeasurableCustomGeometry() {
+    return this.#geometry?.uniform === false && this.#geometry.viewportSize === 0
+      && this.#geometry.loopLength === 0
   }
 
   /** @returns {number} */
@@ -334,7 +403,7 @@ export class Carousel {
    */
   #render(clamp = true, phase = this.#animating ? 'animation' : this.#scrollMotion ? 'scroll' : 'idle') {
     if (this.#destroyed) return false
-    if (!this.#loop && clamp) {
+    if (!this.#loop && clamp && this.#withinSlideFocusIndex === null) {
       const maxPos = this.#trackRenderer.getNavigationGeometry()?.maxPosition ?? 0
       this.#position = Math.max(0, Math.min(this.#position, maxPos))
     }
@@ -347,6 +416,13 @@ export class Carousel {
 
   #publishRenderState(phase = this.#animating ? 'animation' : this.#scrollMotion ? 'scroll' : 'idle') {
     if (this.#destroyed) return
+    // A pending constructor selection now has usable bounds. In particular,
+    // a measurable custom model may intentionally remain all-zero, where
+    // getIndex() would otherwise keep returning the old logical selection.
+    if (this.#pendingCustomStart && !this.#unmeasurableCustomGeometry()) {
+      this.#pendingCustomStart = false
+      if (!this.#loop) this.#selectedIndex = Math.min(this.#selectedIndex, this.#maxIndex())
+    }
     // Reconfiguration can clamp the selected slide to a new finite edge.
     // Publish that settled identity before callbacks cache the frame.
     if (phase === 'idle' || phase === 'scroll') this.#selectedIndex = this.getIndex()
@@ -356,6 +432,11 @@ export class Carousel {
       : phase === 'animation' ? this.#transitionDirection : 0
     this.#lastRenderPosition = this.#position
     this.#renderPhase = phase
+    this.#emitRenderSnapshot()
+  }
+
+  #emitRenderSnapshot() {
+    if (this.#destroyed) return
     this.#renderState = null
     this.#renderSerial++
     if (this.#events.has('render')) {
@@ -395,12 +476,22 @@ export class Carousel {
   }
 
   #handleBreakpointChange() {
-    const oldIdx = this.#collectionIndex()
-    const selection = this.#beginCollectionSelection(oldIdx)
+    // Breakpoint and ResizeObserver notifications describe the same resize.
+    // If the breakpoint arrives first, settle an active decorative transition
+    // or custom-geometry navigation just as the viewport resize path does.
+    // A snapback has no pending slide change (its origin and target coincide).
+    const settlingTransition = this.#animating && (this.#viewportTransition !== null
+      || (this.#resolvedOptions.geometry !== undefined && this.#prevIndex !== this.#selectedIndex))
+    const oldIdx = settlingTransition ? this.#selectedIndex : this.#collectionIndex()
+    const logical = this.#scrollMotion ? this.#geometry.logicalPosition(this.#position, !!this.#loop) : null
+    // Do not publish the pending destination to a transition cleanup that
+    // explicitly supersedes this resize with its own carousel update.
+    let selection = settlingTransition ? null : this.#beginCollectionSelection(oldIdx)
     try {
       this.#dispatchEvents(() => {
         const epoch = this.#stopAllAnimations()
         if (this.#destroyed || this.#navigationEpoch !== epoch) return
+        if (settlingTransition) selection = this.#beginCollectionSelection(oldIdx)
         this.#pendingResize = false
         this.#pendingResizeStep = null
         this.#resolvedOptions = validateResolvedOptions(this.#breakpointManager.resolve())
@@ -410,13 +501,14 @@ export class Carousel {
         this.#trackRenderer.rebuild(this.#slideManager.getSlides(), this.#trackLayout())
         if (this.#destroyed || this.#navigationEpoch !== epoch) return
         this.#initLoop()
-        this.#position = this.#geometry.indexToPosition(oldIdx, !!this.#loop)
+        this.#restoreResponsivePosition(oldIdx, logical)
         this.#selectedIndex = oldIdx
         this.#endCollectionSelection(selection)
         if (!this.#render()) return
         this.#selectedIndex = this.getIndex()
         this.#rebuilding = false
         this.#events.emit('resize', { slidesPerView: opts.slidesPerView ?? 1 })
+        if (settlingTransition && !this.#destroyed && this.#navigationEpoch === epoch) this.#onAnimationComplete()
       }, true)
     } finally { this.#endCollectionSelection(selection) }
   }
@@ -507,6 +599,7 @@ export class Carousel {
       const elapsed = Math.max(0, Math.min(100, now - previousTime))
       previousTime = now
       const previous = this.getIndex()
+      this.#withinSlideFocusIndex = null
       this.#position += velocity * (elapsed / 1000)
       if (this.#loop) this.#position = geometry.normalize(this.#position)
       else this.#position = Math.max(0, Math.min(this.#position, geometry.maxPosition))
@@ -541,7 +634,7 @@ export class Carousel {
   #reportTransitionError(name, error) {
     const normalized = error instanceof Error ? error : new Error(String(error))
     if (this.#destroyed) {
-      reportCleanupError(`Carousel: transition "${name}" failed`, normalized)
+      reportTeardownError(`Carousel: transition "${name}" failed`, normalized)
       return
     }
     this.#dispatchEvents(() => this.#events.emit('transition:error', { name, error: normalized }))
@@ -708,6 +801,7 @@ export class Carousel {
         if (this.#destroyed) return
         const epoch = this.#stopAllAnimations()
         if (this.#destroyed || this.#navigationEpoch !== epoch) return
+        this.#withinSlideFocusIndex = null
         this.#position = pos
         this.#render()
       },
@@ -717,6 +811,7 @@ export class Carousel {
         if (!Number.isFinite(pos)) throw new TypeError('Carousel drag position must be finite')
         if (this.#scrollMotion) this.#stopAllAnimations()
         if (this.#destroyed) return
+        this.#withinSlideFocusIndex = null
         this.#position = pos
         this.#render(false, 'drag')
       },
@@ -862,6 +957,8 @@ export class Carousel {
         : this.#geometry.indexToPosition(index)
       if (Math.abs(targetPos - this.#position) > 0.01) {
         this.#animateSnapBack(index, durationOverride ?? this.#duration())
+      } else {
+        this.#withinSlideFocusIndex = null
       }
       return
     }
@@ -878,6 +975,7 @@ export class Carousel {
     })
     if (this.#destroyed || this.#navigationEpoch !== epoch) return
 
+    this.#withinSlideFocusIndex = null
     // Gesture navigation is anchored to pointerdown. Using the already
     // dragged position for a directed delta can add an entire revolution.
     const targetPos = loop
@@ -891,9 +989,21 @@ export class Carousel {
     const duration = durationOverride ?? this.#duration()
     this.#selectedIndex = index
     this.#transitionDirection = Math.sign(targetPos - this.#position)
-    if (isViewportTransition(this.#resolvedOptions.transition) || isSurfaceTransition(this.#resolvedOptions.transition)) {
-      this.#performViewportTransition(targetPos, duration)
-    } else if (this.#resolvedOptions.transition === 'fade' && (this.#resolvedOptions.slidesPerView ?? 1) <= 1) {
+    const definition = this.#resolvedOptions.transition
+    let decorative
+    try {
+      decorative = isViewportTransition(definition) ? 'cover'
+        : isSurfaceTransition(definition) ? 'surfaces' : null
+    } catch (error) {
+      this.#failTransitionSetup(definition, error, targetPos, epoch)
+      return
+    }
+    // A structural definition accessor may retire this navigation while
+    // resolving the transition kind, even when it returns normally.
+    if (this.#destroyed || this.#navigationEpoch !== epoch) return
+    if (decorative) {
+      this.#performViewportTransition(targetPos, duration, definition, decorative)
+    } else if (definition === 'fade' && (this.#resolvedOptions.slidesPerView ?? 1) <= 1) {
       this.#position = targetPos
       this.#performFade(previous, index, targetPos, duration)
     } else {
@@ -901,25 +1011,62 @@ export class Carousel {
     }
   }
 
+  /** Complete a decorative transition without creating an animation clock. */
+  #completeImmediateTransition() {
+    const epoch = this.#navigationEpoch
+    this.#transitionProgress = 1
+    if (!this.#render()) return
+    this.#onAnimationComplete()
+    if (!this.#destroyed && this.#navigationEpoch === epoch) this.#publishRenderState('idle')
+  }
+
+  /** Setup failures before an owner exists share the normal transition boundary. */
+  #failTransitionSetup(definition, error, targetPos, epoch) {
+    let name = 'custom'
+    try {
+      const candidate = typeof definition === 'string' ? definition : definition?.name
+      if (typeof candidate === 'string' && candidate.trim()) name = candidate
+    } catch { /* an inaccessible name must not hide the original setup error */ }
+    if (this.#destroyed || this.#navigationEpoch !== epoch) {
+      this.#reportTransitionError(name, error)
+      return
+    }
+    const stoppedEpoch = this.#stopAllAnimations()
+    this.#reportTransitionError(name, error)
+    if (this.#destroyed || this.#navigationEpoch !== stoppedEpoch) return
+    this.#position = targetPos
+    if (this.#render()) this.#onAnimationComplete()
+  }
+
   /** Cover the complete viewport, commit the destination, then reveal it. */
-  #performViewportTransition(targetPos, duration) {
+  #performViewportTransition(targetPos, duration, definition, kind) {
     const viewport = this.#trackRenderer.getViewport()
     if (duration <= 0 || !viewport) {
       this.#position = targetPos
-      if (this.#render()) this.#onAnimationComplete()
+      this.#completeImmediateTransition()
       return
     }
-    const definition = this.#resolvedOptions.transition
-    const transition = isSurfaceTransition(definition)
-      ? new SurfaceTransition(viewport, definition, {
-        fromElement: this.getSlideElement(this.#prevIndex), toElement: this.getSlideElement(this.#selectedIndex),
-        trackElement: this.#trackRenderer.getTrack(), fromIndex: this.#prevIndex, toIndex: this.#selectedIndex,
-        direction: targetPos < this.#position ? -1 : 1, orientation: this.#resolvedOptions.orientation,
-        viewportSize: this.#trackRenderer.viewportSize,
-      })
-      : new ViewportTransition(viewport, definition, targetPos < this.#position)
     const epoch = this.#navigationEpoch
     const current = () => !this.#destroyed && this.#navigationEpoch === epoch
+    let transition
+    try {
+      transition = kind === 'surfaces'
+        ? new SurfaceTransition(viewport, definition, {
+          fromElement: this.getSlideElement(this.#prevIndex), toElement: this.getSlideElement(this.#selectedIndex),
+          trackElement: this.#trackRenderer.getTrack(), fromIndex: this.#prevIndex, toIndex: this.#selectedIndex,
+          direction: targetPos < this.#position ? -1 : 1, orientation: this.#resolvedOptions.orientation,
+          viewportSize: this.#trackRenderer.viewportSize,
+        })
+        : new ViewportTransition(viewport, definition, targetPos < this.#position)
+    } catch (error) {
+      this.#failTransitionSetup(definition, error, targetPos, epoch)
+      return
+    }
+    if (!current()) {
+      // The uninitialized owner has no live renderer or attached layer.
+      transition.destroy()
+      return
+    }
     const active = () => current() && this.#viewportTransition === transition
     this.#viewportTransition = transition
     const fail = error => {
@@ -981,7 +1128,7 @@ export class Carousel {
    */
   #performFade(fromIdx, toIdx, targetPos, duration) {
     if (duration <= 0) {
-      if (this.#render()) this.#onAnimationComplete()
+      this.#completeImmediateTransition()
       return
     }
     const slides = this.#trackRenderer.getSlideElements()
@@ -1040,6 +1187,7 @@ export class Carousel {
       this.#applyResize(this.#pendingResizeStep ?? this.#step())
       if (this.#destroyed || this.#navigationEpoch !== epoch) return
     }
+    this.#withinSlideFocusIndex = null
     const count = this.#slideManager.getSlideCount()
     // Keep the logical destination even when a hidden viewport has zero step.
     const targetIndex = this.#loop
@@ -1131,6 +1279,7 @@ export class Carousel {
   }
 
   getIndex() {
+    if (this.#withinSlideFocusIndex !== null) return this.#withinSlideFocusIndex
     if (!this.#geometry || this.#geometry.loopLength === 0) return this.#selectedIndex
     return this.#geometry.positionToIndex(this.#position, !!this.#loop)
   }
@@ -1169,9 +1318,10 @@ export class Carousel {
   /** Replace only the supplied fields; ids remain stable for the life of a slide. */
   updateSlide(index, patch) {
     if (this.#destroyed) return
-    const selected = this.#collectionIndex()
     const mutation = this.#slideManager.updateSlide(index, patch)
-    const fields = ['content', 'lazy', 'meta', 'thumb'].filter(field => Object.hasOwn(patch, field))
+    if (!mutation) return
+    const selected = this.#collectionIndex()
+    const { fields } = mutation
     const change = { type: 'update', previousCount: this.getSlideCount(), updated: [index], fields }
     // A nested collection rebuild may have published new data before its DOM
     // ordering. Reconcile keys there instead of addressing an obsolete wrapper.
@@ -1318,25 +1468,23 @@ export class Carousel {
     if (!options || typeof options !== 'object' || Array.isArray(options)) {
       throw new TypeError('Carousel: options must be an object')
     }
-    if (options.breakpoints !== undefined
-      && (!options.breakpoints || typeof options.breakpoints !== 'object' || Array.isArray(options.breakpoints))) {
-      throw new TypeError('Carousel: breakpoints must be an object')
-    }
     if (Object.prototype.hasOwnProperty.call(options, 'plugins')) {
       throw new TypeError('Carousel: plugins cannot be changed through update(); use use()')
     }
     if (Object.prototype.hasOwnProperty.call(options, 'startIndex')) {
       throw new TypeError('Carousel: startIndex is constructor-only')
     }
+    // Application accessors may synchronously update the live configuration,
+    // navigate, or destroy the carousel. Capture the patch (including supplied
+    // breakpoint records) before reading the current selection and options.
+    const patch = { ...options }
+    if (patch.breakpoints !== undefined) patch.breakpoints = snapshotBreakpoints(patch.breakpoints)
+    if (this.#destroyed) return
     const currentIndex = this.#collectionIndex()
     const previousOptions = this.#options
-    const nextOptions = { ...previousOptions, ...options }
+    const nextOptions = { ...previousOptions, ...patch }
     validateOptionsTree(nextOptions)
-    if (nextOptions.breakpoints) {
-      nextOptions.breakpoints = Object.fromEntries(
-        Object.entries(nextOptions.breakpoints).map(([width, override]) => [width, { ...override }]),
-      )
-    }
+    if (this.#destroyed) return
     if (this.#focusRequest) this.#focusRequest.cancelled = true
     this.#breakpointManager.updateBase(nextOptions)
     try {
@@ -1355,11 +1503,32 @@ export class Carousel {
     if (this.#destroyed) throw new Error('Carousel is destroyed')
     return this.#events.on(ev, fn)
   }
-  off(ev, fn) { this.#events.off(ev, fn) }
+  off(ev, fn) {
+    this.#events.off(ev, fn)
+    for (const entry of this.#onceByHandler.get(fn) ?? []) {
+      if (entry.event === ev) entry.cancel()
+    }
+  }
   once(ev, fn) {
     if (this.#destroyed) throw new Error('Carousel is destroyed')
     if (typeof fn !== 'function') throw new TypeError('Carousel: event handler must be a function')
-    return this.#events.once(ev, fn)
+    // Keep the original callback addressable by off(), but keep each
+    // individual once registration and its idempotent disposer independent.
+    const byHandler = this.#onceByHandler
+    const entries = byHandler.get(fn) ?? new Set()
+    const forget = () => {
+      if (!entries.delete(entry)) return false
+      if (entries.size === 0) byHandler.delete(fn)
+      return true
+    }
+    const unsubscribe = this.#events.once(ev, (...args) => {
+      // Ignore a stale snapshot after cancellation or a nested emission.
+      if (forget()) return fn(...args)
+    })
+    const entry = { event: ev, cancel: () => { if (forget()) unsubscribe() } }
+    entries.add(entry)
+    byHandler.set(fn, entries)
+    return entry.cancel
   }
 
   /* ═══════════════ Lifecycle ═══════════════ */
@@ -1367,9 +1536,12 @@ export class Carousel {
   destroy() {
     if (this.#destroyed) return
     this.#destroyed = true
+    try { this.#removeMotionPreference?.() } catch { /* continue teardown */ }
+    this.#removeMotionPreference = null
     this.#idleNotification = null
     this.#pendingSelection = null
     this.#focusRequest = null
+    this.#withinSlideFocusIndex = null
     this.#trackRenderer.getViewport()?.removeEventListener('focusin', this.#focusHandler, true)
     this.#focusHandler = null
     this.#stopAllAnimations()
@@ -1377,7 +1549,9 @@ export class Carousel {
     this.#events.emit('destroy')
     for (const name of [...this.#plugins.keys()].reverse()) {
       try { this.unuse(name) }
-      catch (error) { reportCleanupError(`Carousel: plugin "${name}" failed to destroy`, error) }
+      catch (error) {
+        reportTeardownError(`Carousel: plugin "${name}" failed to destroy`, error)
+      }
     }
     this.#installingPluginNames.clear()
     this.#queuedNavigation = null
@@ -1392,5 +1566,6 @@ export class Carousel {
     this.#options = {}
     this.#resolvedOptions = {}
     this.#events.clear()
+    this.#onceByHandler = new WeakMap()
   }
 }

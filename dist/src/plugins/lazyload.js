@@ -72,14 +72,14 @@ export function createLazyLoad(options = {}) {
     const context = ctx
     if (!context || el !== context.getSlideElement(idx)) return
     if (el.dataset.loaded === 'true' || el.dataset.loaded === 'error') return
-    if (!context.getSlide(idx)) return
+    if (!context.getSlide(idx)?.lazy) return
 
     // The core renderer owns content insertion, validation and error events.
     // Plugins must not reimplement markup rendering independently.
     const rendered = context.renderSlide(idx)
     // Rendering can invoke application callbacks that rebuild or destroy
     // the carousel. Do not publish a result for a stale slide element.
-    if (ctx !== context || el !== context.getSlideElement(idx)) return
+    if (ctx !== context || el !== context.getSlideElement(idx) || !context.getSlide(idx)?.lazy) return
     if (!rendered) {
       // false also means that a nested rebuild cancelled this operation.
       // Only the renderer's explicit error state is a failed lazy render.
@@ -130,16 +130,23 @@ export function createLazyLoad(options = {}) {
 
   function observeLazySlides() {
     if (!observer || !ctx) return
+    const installedObserver = observer
     const slideEls = ctx.getSlideElements()
     const slides = ctx.getSlides()
 
     for (let i = 0; i < slideEls.length; i++) {
+      if (observer !== installedObserver) return
       const el = slideEls[i]
       if (el.dataset.loaded === 'true' || el.dataset.loaded === 'error') continue
       if (el.dataset.clone === 'true') continue
       const idx = parseInt(el.dataset.index ?? '-1', 10)
       if (idx < 0 || idx >= slides.length || !slides[idx].lazy) continue
-      observer.observe(el)
+      try {
+        installedObserver.observe(el)
+      } finally {
+        // A synchronous polyfill can finish observing after destroy().
+        if (observer !== installedObserver) installedObserver.disconnect()
+      }
     }
   }
 
@@ -166,16 +173,14 @@ export function createLazyLoad(options = {}) {
             // pending content. Do not remove that newer observation on cancel.
             const currentIndex = parseInt(el.dataset.index ?? '-1', 10)
             if (el.dataset.loaded === 'true' || el.dataset.loaded === 'error'
-              || el !== context.getSlideElement(currentIndex)) installedObserver.unobserve(el)
+              || el !== context.getSlideElement(currentIndex) || !context.getSlide(currentIndex)?.lazy) installedObserver.unobserve(el)
           }
         },
         { root: viewport, rootMargin, threshold: observerThreshold },
       )
       observer = installedObserver
 
-      observeLazySlides()
-      preloadAdjacent()
-
+      // Both observation and preload can synchronously replace the collection.
       unsubs.push(
         // Effects and distant jumps must start with rendered target content.
         context.on('slide:beforeChange', ({ toIndex }) => preloadAdjacent(toIndex, true)),
@@ -186,6 +191,9 @@ export function createLazyLoad(options = {}) {
           preloadAdjacent()
         }),
       )
+
+      observeLazySlides()
+      if (observer === installedObserver) preloadAdjacent()
     },
 
     destroy() {

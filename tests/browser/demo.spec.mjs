@@ -58,37 +58,99 @@ test('auto-height responds to the demo controls and lazy content grows on naviga
   expect(errors).toEqual([])
 })
 
-test('the live demo previews built-in and application-defined reveal transitions', async ({ page }) => {
-  const errors = []
-  page.on('pageerror', error => errors.push(error.message))
-  await page.goto('/#transitions-example')
-  await expect(page.locator('body')).toHaveAttribute('data-status', 'pass')
-  const presets = page.getByRole('group', { name: 'Slide transition presets' })
-  await expect(presets.getByRole('button')).toHaveCount(13)
-  await page.getByLabel('Duration', { exact: true }).selectOption('400')
-  const effects = [
-    ['stairs', 'Stairs'], ['stairs-horizontal', 'Horizontal stairs'],
-    ['pixel', 'Pixel'], ['curtain', 'Curtain'],
-    ['diamond-wipe', 'Diamond wipe'], ['directional-wipe', 'Directional wipe'],
-    ['clock-wipe', 'Clock wipe'], ['aperture-wipe', 'Aperture wipe'],
-    ['polka-dots', 'Polka dots'], ['grid-flip', 'Grid flip'],
-    ['doorway', 'Doorway'], ['water-drop', 'Water drop'], ['custom-iris', 'Custom iris'],
-  ]
-  for (const [index, [effect, label]] of effects.entries()) {
-    await presets.getByRole('button', { name: label, exact: true }).click()
-    await expect(presets.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true')
+// Each sequence has its own page and ordinary 15-second test budget. Keep
+// consecutive effect switches and both loop wraps, without serializing every
+// unrelated animation and driver assertion into one timeout.
+const revealSequences = [
+  {
+    name: 'initial presets', initial: ['stairs', 'Stairs', 1],
+    steps: [
+      ['stairs', 'Stairs', 2], ['stairs-horizontal', 'Horizontal stairs', 3],
+      ['pixel', 'Pixel', 4], ['curtain', 'Curtain', 5],
+    ],
+  },
+  {
+    name: 'mask presets and first loop wrap', initial: ['curtain', 'Curtain', 5],
+    steps: [
+      ['diamond-wipe', 'Diamond wipe', 6], ['directional-wipe', 'Directional wipe', 1],
+      ['clock-wipe', 'Clock wipe', 2],
+    ],
+  },
+  {
+    name: 'aperture, dots and grid', initial: ['clock-wipe', 'Clock wipe', 2],
+    steps: [
+      ['aperture-wipe', 'Aperture wipe', 3], ['polka-dots', 'Polka dots', 4],
+      ['grid-flip', 'Grid flip', 5],
+    ],
+  },
+  {
+    name: 'depth, custom effect and second loop wrap', initial: ['grid-flip', 'Grid flip', 5],
+    steps: [
+      ['doorway', 'Doorway', 6], ['water-drop', 'Water drop', 1],
+      ['custom-iris', 'Custom iris', 2],
+    ],
+    next: true,
+  },
+]
+
+for (const { name, initial, steps, next } of revealSequences) {
+  test(`the live demo previews reveal transitions: ${name}`, async ({ page }) => {
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    const [initialEffect, initialLabel, initialSlide] = initial
+    await page.goto(initialEffect === 'stairs' ? '/#transitions-example'
+      : `/?transition=${initialEffect}#transitions-example`)
+    await expect(page.locator('body')).toHaveAttribute('data-status', 'pass')
+    const presets = page.getByRole('group', { name: 'Slide transition presets' })
+    await expect(presets.getByRole('button')).toHaveCount(13)
+    const duration = page.getByLabel('Duration', { exact: true })
+    await duration.selectOption('400')
+    const region = page.getByRole('region', { name: 'Reveal transitions example', exact: true })
     const overlay = page.locator('#demo-transitions .carousel__transition')
-    await expect(overlay).toHaveAttribute('data-transition', effect)
-    await expect(overlay).toHaveCount(0)
-    await expect(page.locator('#transition-status')).toHaveText(`${label} · slide ${(index + 1) % 6 + 1} of 6`)
-    await expect(page.getByRole('link', { name: 'Link to this effect' })).toHaveAttribute('href', `?transition=${effect}#transitions-example`)
-  }
-  await page.getByLabel('Duration', { exact: true }).selectOption('400')
-  await page.getByRole('region', { name: 'Reveal transitions example', exact: true })
-    .getByRole('button', { name: 'Next slide', exact: true }).click()
-  await expect(page.locator('#transition-status')).toHaveText('Custom iris · slide 3 of 6')
-  expect(errors).toEqual([])
-})
+    const status = page.locator('#transition-status')
+    // Restore the preceding scenario's logical starting position using the
+    // real navigation UI, then observe only the preset previews themselves.
+    if (initialSlide !== 1) {
+      await page.locator('#demo-transitions .carousel__dots').getByRole('button', {
+        name: `Go to page ${initialSlide}`, exact: true,
+      }).click()
+      await expect(overlay).toHaveCount(0)
+    }
+    await expect(status).toHaveText(`${initialLabel} · slide ${initialSlide} of 6`)
+    await expect(presets.getByRole('button', { name: initialLabel, exact: true })).toHaveAttribute('aria-pressed', 'true')
+
+    // The overlay may already be gone when Playwright regains control after
+    // a click. Observe its insertion in the page, then check removal as usual.
+    const transitions = await page.locator('#demo-transitions').evaluateHandle(host => {
+      const seen = []
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.matches?.('.carousel__transition')) seen.push(node.dataset.transition)
+          }
+        }
+      })
+      observer.observe(host, { childList: true, subtree: true })
+      return { seen, observer }
+    })
+    for (const [index, [effect, label, slide]] of steps.entries()) {
+      await presets.getByRole('button', { name: label, exact: true }).click()
+      await expect(presets.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect.poll(() => transitions.evaluate(({ seen }, i) => seen[i], index)).toBe(effect)
+      await expect(overlay).toHaveCount(0)
+      await expect(status).toHaveText(`${label} · slide ${slide} of 6`)
+      await expect(page.getByRole('link', { name: 'Link to this effect' })).toHaveAttribute('href', `?transition=${effect}#transitions-example`)
+    }
+    await transitions.evaluate(({ observer }) => observer.disconnect())
+    await transitions.dispose()
+    if (next) {
+      await duration.selectOption('400')
+      await region.getByRole('button', { name: 'Next slide', exact: true }).click()
+      await expect(status).toHaveText('Custom iris · slide 3 of 6')
+    }
+    expect(errors).toEqual([])
+  })
+}
 
 test('a direct effect link selects a working preset and its cover color can be themed', async ({ page }) => {
   const errors = []

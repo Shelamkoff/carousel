@@ -1,3 +1,5 @@
+import { containsFocusTarget, createHeldPointers, hasFocusWithin, listenMediaQuery } from '../dom.js'
+
 function validateMotion(speed, direction) {
   if (!Number.isFinite(speed) || speed <= 0) {
     throw new RangeError('Carousel autoscroll speed must be positive and finite')
@@ -44,7 +46,7 @@ export function createAutoScroll(options = {}) {
   let pending = null
   let lastPublished = null
   let removers = []
-  const pointers = new Set()
+  const pointers = createHeldPointers()
   const suspended = () => hidden || reducedMotion || pointers.size > 0
     || hovered && !ignoreHover || focused && !ignoreFocus
 
@@ -116,10 +118,10 @@ export function createAutoScroll(options = {}) {
     publish()
   }
 
-  function listen(target, event, callback) {
+  function listen(target, event, callback, capture = false) {
     if (!target?.addEventListener) return
-    target.addEventListener(event, callback)
-    removers.push(() => target.removeEventListener(event, callback))
+    target.addEventListener(event, callback, capture)
+    removers.push(() => target.removeEventListener(event, callback, capture))
   }
 
   return {
@@ -143,7 +145,7 @@ export function createAutoScroll(options = {}) {
       const preference = view?.matchMedia?.('(prefers-reduced-motion: reduce)')
       hidden = document?.hidden === true
       hovered = pauseOnHover && !!root?.matches?.(':hover')
-      focused = pauseOnFocus && !!root?.contains?.(document?.activeElement)
+      focused = pauseOnFocus && hasFocusWithin(root, document)
       reducedMotion = respectReducedMotion && preference?.matches === true
 
       if (pauseOnHover) {
@@ -151,37 +153,40 @@ export function createAutoScroll(options = {}) {
         listen(root, 'mouseleave', () => { hovered = false; ignoreHover = false; reconcile() })
       }
       if (pauseOnFocus) {
-        listen(root, 'focusin', () => { focused = true; ignoreFocus = false; reconcile() })
+        // Slide content can stop focus events before they bubble to the root.
+        listen(root, 'focusin', () => { focused = true; ignoreFocus = false; reconcile() }, true)
         listen(root, 'focusout', event => {
-          if (root.contains(event.relatedTarget)) return
+          if (containsFocusTarget(root, event.relatedTarget)) return
           focused = false
           ignoreFocus = false
           reconcile()
-        })
+        }, true)
       }
       listen(document, 'visibilitychange', () => {
         hidden = document.hidden === true
         if (hidden) pointers.clear()
         reconcile()
       })
-      if (respectReducedMotion) listen(preference, 'change', () => {
-        reducedMotion = preference.matches
-        reconcile()
-      })
+      if (respectReducedMotion && (preference?.addEventListener || preference?.addListener)) {
+        removers.push(listenMediaQuery(preference, () => {
+          reducedMotion = preference.matches
+          reconcile()
+        }))
+      }
       listen(viewport, 'pointerdown', event => {
-        if (event.button !== undefined && event.button !== 0) return
-        pointers.add(event.pointerId)
+        if (event.defaultPrevented || (event.button !== undefined && event.button !== 0)) return
+        pointers.hold(event, view, release)
         if (pauseOnInteraction) stop()
         else reconcile()
       })
       const release = event => {
-        if (!pointers.delete(event.pointerId)) return
+        if (!pointers.release(event.pointerId)) return
         // Swipe's release handler can start a snap-back/navigation, in either
         // installation order. Observe the final owner after all handlers run.
         schedule()
       }
-      listen(view, 'pointerup', release)
-      listen(view, 'pointercancel', release)
+      listen(view, 'pointerup', release, true)
+      listen(view, 'pointercancel', release, true)
       listen(view, 'blur', () => { pointers.clear(); schedule() })
       removers.push(
         context.on('slide:beforeChange', () => {
@@ -222,8 +227,11 @@ export function createAutoScroll(options = {}) {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
         throw new TypeError('Carousel autoscroll update must be an object')
       }
-      const nextSpeed = patch.speed === undefined ? speed : patch.speed
-      const nextDirection = patch.direction === undefined ? direction : patch.direction
+      // Read structural fields once; a getter may apply another update.
+      // Merge omitted values into the configuration current after those reads.
+      const { speed: requestedSpeed, direction: requestedDirection } = patch
+      const nextSpeed = requestedSpeed === undefined ? speed : requestedSpeed
+      const nextDirection = requestedDirection === undefined ? direction : requestedDirection
       validateMotion(nextSpeed, nextDirection)
       if (speed === nextSpeed && direction === nextDirection) return
       ++revision

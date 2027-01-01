@@ -1,4 +1,5 @@
 import { canNavigate } from './navigation.js'
+import { moveElement } from '../dom.js'
 
 const DEFAULT_LABELS = {
   play: 'Play autoplay',
@@ -12,14 +13,26 @@ const ICONS = {
   pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
 }
 
-function resolveOptions(input, previous = {}) {
+const OPTION_FIELDS = ['playPause', 'progress', 'counter', 'position', 'formatCounter']
+
+function readOptions(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new TypeError('Carousel controls options must be an object')
   }
-  if (input.labels !== undefined && (!input.labels || typeof input.labels !== 'object' || Array.isArray(input.labels))) {
+  const labels = input.labels
+  if (labels !== undefined && (!labels || typeof labels !== 'object' || Array.isArray(labels))) {
     throw new TypeError('Carousel controls labels must be an object')
   }
-  const merged = { ...previous, ...input }
+  // Snapshot caller-owned values, including label entries, before merging
+  // with the current settings. A getter may itself update the controls.
+  const values = Object.fromEntries(Object.keys(input)
+    .filter(name => OPTION_FIELDS.includes(name))
+    .map(name => [name, input[name]]))
+  return { values, labels: Object.entries(labels ?? {}) }
+}
+
+function resolveOptions({ values, labels }, previous = {}) {
+  const merged = { ...previous, ...values }
   const settings = {
     playPause: merged.playPause ?? true,
     progress: merged.progress ?? 'circle',
@@ -28,7 +41,7 @@ function resolveOptions(input, previous = {}) {
     labels: { ...DEFAULT_LABELS, ...previous.labels },
     formatCounter: merged.formatCounter,
   }
-  for (const [name, value] of Object.entries(input.labels ?? {})) {
+  for (const [name, value] of labels) {
     if (value !== undefined) settings.labels[name] = value
   }
   if (typeof settings.playPause !== 'boolean' || typeof settings.counter !== 'boolean') {
@@ -58,7 +71,7 @@ function resolveOptions(input, previous = {}) {
  * @returns {import('./controls').ControlsPlugin}
  */
 export function createControls(options = {}) {
-  let settings = resolveOptions(options)
+  let settings = resolveOptions(readOptions(options))
   let ctx = null
   let unsubs = []
   let container = null
@@ -73,6 +86,7 @@ export function createControls(options = {}) {
   let eventWindow = null
   let state = null
   let revision = 0
+  let counterGeneration = 0
   let previousPercent = null
   let onClick = null
   let reconcileQueued = false
@@ -151,6 +165,7 @@ export function createControls(options = {}) {
     if (!ctx || !counter) return
     const owner = ctx
     const version = revision
+    const generation = ++counterGeneration
     const total = ctx.getSlideCount()
     const current = total === 0 ? 0 : Math.min(total, ctx.getIndex() + 1)
     const fallback = `${current} / ${total}`
@@ -161,7 +176,8 @@ export function createControls(options = {}) {
         if (typeof formatted === 'string') text = formatted
       } catch { /* A display formatter must not interrupt navigation. */ }
     }
-    if (ctx !== owner || version !== revision) return
+    // A formatter may synchronously change the collection and render again.
+    if (ctx !== owner || version !== revision || generation !== counterGeneration) return
     counter.textContent = text
     counter.setAttribute('aria-label', `${settings.labels.counter} ${fallback}`)
   }
@@ -197,8 +213,16 @@ export function createControls(options = {}) {
     const document = container.ownerDocument
     container.className = 'carousel__controls' + (settings.position === 'overlay' ? ' carousel__controls--overlay' : '')
     container.setAttribute('aria-label', settings.labels.controls)
+    const owner = ctx
+    const version = revision
     const parent = settings.position === 'overlay' ? ctx.getViewport() : ctx.getRoot()
-    if (parent && container.parentNode !== parent) parent.appendChild(container)
+    if (parent && container.parentNode !== parent) {
+      // Moving an existing focused playback button must not resume autoplay
+      // or lose keyboard focus simply because its presentation changed.
+      if (container.parentNode) moveElement(parent, container)
+      else parent.appendChild(container)
+      if (ctx !== owner || revision !== version) return
+    }
     progress.setAttribute('aria-label', settings.labels.progress)
     if (settings.progress && progressKind !== settings.progress) {
       progressKind = settings.progress
@@ -264,7 +288,8 @@ export function createControls(options = {}) {
     },
 
     update(nextOptions) {
-      const next = resolveOptions(nextOptions, settings)
+      const input = readOptions(nextOptions)
+      const next = resolveOptions(input, settings)
       ++revision
       settings = next
       configure()

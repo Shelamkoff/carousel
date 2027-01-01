@@ -61,7 +61,13 @@ function environment(t, configuration = {}) {
       },
       setAttribute(name, value) { attrs.set(name, String(value)); if (name === 'class') node.className = String(value) },
       getAttribute(name) { return attrs.get(name) ?? null },
-      appendChild(child) { child.remove(); node.children.push(child); child.parentNode = node; return child },
+      insertBefore(child, reference) {
+        child.remove()
+        const index = reference === null ? node.children.length : node.children.indexOf(reference)
+        if (index < 0) throw new Error('Reference is not a child')
+        node.children.splice(index, 0, child); child.parentNode = node; return child
+      },
+      appendChild(child) { return node.insertBefore(child, null) },
       replaceChildren(...children) { [...node.children].forEach(child => child.remove()); children.forEach(child => node.appendChild(child)) },
       remove() {
         if (node.parentNode) node.parentNode.children.splice(node.parentNode.children.indexOf(node), 1)
@@ -691,4 +697,139 @@ test('optional undefined labels preserve defaults and previous translations', t 
   assert.equal(env.byClass('carousel__play-pause').getAttribute('aria-label'), 'Пауза')
   env.byClass('carousel__play-pause').click()
   assert.equal(env.byClass('carousel__play-pause').getAttribute('aria-label'), 'Play autoplay')
+})
+
+test('losing a pointer on blur or tab switch does not leave autoplay suspended', async t => {
+  for (const reason of ['blur', 'hidden']) {
+    const env = environment(t)
+    const autoplay = env.install(createAutoplay({ interval: 1000, pauseOnInteraction: false }))
+    env.advance(250)
+    env.viewport.dispatch('pointerdown', { pointerId: 1 })
+    if (reason === 'hidden') {
+      env.document.hidden = true
+      env.document.dispatch('visibilitychange')
+      env.advance(2000)
+      assert.equal(env.nextCalls, 0)
+      env.document.hidden = false
+      env.document.dispatch('visibilitychange')
+    } else {
+      env.view.dispatch('blur')
+    }
+    await Promise.resolve()
+    assert.equal(autoplay.getState().running, true, reason)
+    env.advance(749)
+    assert.equal(env.nextCalls, 0)
+    env.advance(1)
+    assert.equal(env.nextCalls, 1)
+  }
+})
+
+test('secondary and consumed pointer presses leave the autoplay deadline intact', t => {
+  const env = environment(t)
+  const autoplay = env.install(createAutoplay({ interval: 1000 }))
+  env.advance(400)
+  for (const press of [{ button: 2 }, { button: 1 }, { button: 0, defaultPrevented: true }]) {
+    env.viewport.dispatch('pointerdown', { pointerId: 5, ...press })
+    assert.equal(autoplay.getState().running, true)
+    assert.equal(autoplay.getState().remaining, 600)
+    env.view.dispatch('pointerup', { pointerId: 5 })
+  }
+  env.advance(600)
+  assert.equal(env.nextCalls, 1)
+  env.viewport.dispatch('pointerdown', { pointerId: 6, button: 0 })
+  assert.equal(autoplay.isActive(), false)
+})
+
+test('counter does not overwrite the latest presentation after formatter changes the collection', t => {
+  const env = environment(t)
+  const controls = env.install(createControls())
+  const counter = env.byClass('carousel__counter')
+  let replaced = false
+  controls.update({ formatCounter(current, total) {
+    if (!replaced) {
+      replaced = true
+      env.setCount(5)
+      env.context.emit('resize')
+    }
+    return `${current}/${total}`
+  } })
+  assert.equal(counter.textContent, '1/5')
+  assert.equal(counter.getAttribute('aria-label'), 'Slide 1 / 5')
+})
+
+test('controls snapshot partial options before merging the current presentation', t => {
+  const env = environment(t)
+  const controls = env.install(createControls({ labels: { counter: 'Initial' } }))
+  const counter = env.byClass('carousel__counter')
+  const group = env.byClass('carousel__controls')
+  let reads = 0
+  controls.update({
+    get position() {
+      reads++
+      controls.update({ counter: false, labels: { counter: 'Nested' } })
+      return 'overlay'
+    },
+    formatCounter: (current, total) => `${current} of ${total}`,
+  })
+  assert.equal(reads, 1)
+  assert.ok(group.parentNode === env.viewport)
+  assert.equal(counter.hidden, true)
+  assert.equal(counter.getAttribute('aria-label'), 'Nested 1 / 3')
+  assert.equal(counter.textContent, '1 of 3')
+})
+
+test('controls read a valid labels accessor once on creation and update', t => {
+  const env = environment(t)
+  let constructorReads = 0
+  const controls = env.install(createControls({
+    get labels() {
+      return ++constructorReads === 1 ? { counter: 'Initial' } : undefined
+    },
+    counter: false,
+  }))
+  const counter = env.byClass('carousel__counter')
+  assert.equal(constructorReads, 1)
+  assert.equal(counter.getAttribute('aria-label'), 'Initial 1 / 3')
+  let labelReads = 0
+  controls.update({
+    get labels() {
+      return ++labelReads === 1 ? { counter: 'Snapshot' } : undefined
+    },
+  })
+  assert.equal(labelReads, 1)
+  assert.equal(counter.getAttribute('aria-label'), 'Snapshot 1 / 3')
+  assert.equal(counter.hidden, true)
+})
+
+test('controls label snapshots preserve newer omitted labels and explicit option resets', t => {
+  const env = environment(t)
+  const controls = env.install(createControls({ counter: false, formatCounter: () => 'Custom' }))
+  const counter = env.byClass('carousel__counter')
+  const group = env.byClass('carousel__controls')
+  let reads = 0
+  controls.update({
+    labels: {
+      get controls() {
+        reads++
+        controls.update({ labels: { counter: 'Nested' }, position: 'overlay' })
+        return 'Group'
+      },
+    },
+    counter: undefined,
+    formatCounter: undefined,
+  })
+  assert.equal(reads, 1)
+  assert.ok(group.parentNode === env.viewport)
+  assert.equal(group.getAttribute('aria-label'), 'Group')
+  assert.equal(counter.hidden, false)
+  assert.equal(counter.textContent, '1 / 3')
+  assert.equal(counter.getAttribute('aria-label'), 'Nested 1 / 3')
+  controls.update({ counter: null, labels: { counter: undefined } })
+  assert.equal(counter.hidden, false)
+  assert.equal(counter.getAttribute('aria-label'), 'Nested 1 / 3')
+  assert.throws(() => controls.update({ labels: null }), /labels/)
+  assert.throws(() => controls.update({ labels: { unknown: 42 } }), /labels/)
+  const failure = new Error('Host read failed')
+  assert.throws(() => controls.update({ get labels() { throw failure } }), error => error === failure)
+  assert.equal(counter.getAttribute('aria-label'), 'Nested 1 / 3')
 })

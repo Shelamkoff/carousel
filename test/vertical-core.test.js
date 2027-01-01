@@ -15,7 +15,6 @@ after(() => {
 class Element extends FixtureElement {
   constructor(tag) {
     super(tag)
-    this.style = { touchAction: '', setProperty(name, value) { this[name] = value } }
     this.height = null
   }
 

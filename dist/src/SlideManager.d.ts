@@ -3,6 +3,7 @@ import type { SlideData, SlidePatch } from './types.js'
 export interface SlideUpdateResult {
   previous: SlideData
   slide: SlideData
+  fields: (keyof SlidePatch)[]
   contentChanged: boolean
   lazyChanged: boolean
   metadataChanged: boolean
@@ -21,7 +22,7 @@ export class SlideManager {
   indexOfKey(key: object | undefined): number
   assertIndex(index: number): void
   setSlides(slides: readonly SlideData[]): void
-  updateSlide(index: number, patch: SlidePatch): SlideUpdateResult
+  updateSlide(index: number, patch: SlidePatch): SlideUpdateResult | null
   moveSlide(from: number, to: number): boolean
   clear(): void
 }

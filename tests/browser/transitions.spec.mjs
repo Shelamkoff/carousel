@@ -531,3 +531,89 @@ test('zero duration and reduced motion skip custom factories while retaining nav
     events: [['before', 1, 2], ['start', 1, 2], ['end', 2], ['change', 1, 2]],
   })
 })
+
+test('zero duration and reduced motion emit settled render snapshots for all transition families', async ({ page }) => {
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    await page.emulateMedia({ reducedMotion })
+    const frames = await page.evaluate(async reducedMotion => {
+      const { Carousel, createSurfaceCrossfade } = await import('/src/index.js')
+      const results = []
+      for (const transition of ['slide', 'fade', 'stairs', createSurfaceCrossfade()]) {
+        const host = document.createElement('div')
+        host.style.width = '400px'
+        document.body.append(host)
+        const carousel = new Carousel(host, [{ content: 'One' }, { content: 'Two' }], {
+          transition, transitionDuration: reducedMotion === 'reduce' ? 1000 : 0,
+        })
+        const snapshots = []
+        carousel.on('render', state => snapshots.push([state.phase, state.transitionProgress, state.selectedIndex]))
+        carousel.next()
+        results.push(snapshots.at(-1))
+        carousel.destroy()
+        host.remove()
+      }
+      return results
+    }, reducedMotion)
+    expect(frames).toEqual(Array.from({ length: 4 }, () => ['idle', null, 1]))
+  }
+})
+
+test('custom transition settles its pending destination across a native responsive breakpoint', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.setViewportSize({ width: 800, height: 800 })
+  await page.clock.install()
+  await mountCustom(page, {
+    transitionDuration: 4000, breakpoints: { 1000: { slidesPerView: 2.8 } },
+  })
+  await page.evaluate(() => { window.transitionTest.host.style.width = '100%' })
+  await expect.poll(async () => {
+    await page.clock.runFor(20)
+    return page.evaluate(() => {
+      const { carousel, context } = window.transitionTest
+      return carousel.getNavigationGeometry().viewportSize === context.getViewport().offsetWidth
+    })
+  }).toBe(true)
+  await page.evaluate(() => {
+    const { carousel, host } = window.transitionTest
+    const resize = []
+    carousel.on('resize', ({ slidesPerView }) => resize.push(slidesPerView))
+    window.breakpointTransitionResizes = resize
+    carousel.goTo(2)
+    if (carousel.getIndex() !== 0 || !host.querySelector('.carousel__transition')) {
+      throw new Error('Expected a pending pre-commit custom transition')
+    }
+  })
+  await page.clock.runFor(40)
+  await page.setViewportSize({ width: 1200, height: 800 })
+  // Native matchMedia delivery does not share the emulated animation clock.
+  // Wait for the responsive event, not an arbitrary number of frame steps.
+  await expect.poll(async () => {
+    await page.clock.runFor(20)
+    return page.evaluate(() => window.breakpointTransitionResizes.includes(2.8))
+  }).toBe(true)
+  const read = () => page.evaluate(() => {
+    const { carousel, host, events } = window.transitionTest
+    const { instances } = window.customTransitionTest
+    return {
+      index: carousel.getIndex(), phase: carousel.getRenderState().phase,
+      position: carousel.getRenderState().position,
+      expectedPosition: carousel.getNavigationGeometry().indexToPosition(2),
+      overlays: host.querySelectorAll('.carousel__transition').length,
+      records: instances.map(record => ({
+        count: record.frames.length, destroyed: record.destroyed, connected: record.container.isConnected,
+      })),
+      events: events.filter(event => event[0] === 'end' || event[0] === 'change'),
+    }
+  })
+  const settled = await read()
+  expect(settled).toMatchObject({
+    index: 2, phase: 'idle', overlays: 0,
+    records: [{ destroyed: 1, connected: false }],
+    events: [['end', 2], ['change', 0, 2]],
+  })
+  expect(settled.position).toBeCloseTo(settled.expectedPosition, 6)
+  await page.clock.runFor(4200)
+  expect(await read()).toEqual(settled)
+  expect(errors).toEqual([])
+})

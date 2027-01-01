@@ -156,3 +156,89 @@ test('expanded layout supports vertical cards and updates without changing the a
   expect(result.next.rects[2].width).toBeGreaterThan(result.next.rects[1].width)
   expect(result.index).toBe(2)
 })
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) for (const orientation of ['horizontal', 'vertical']) {
+  test(`expanded loop covers partial occurrences and resizes its copy capacity (${entry}, ${orientation})`, async ({ page }) => {
+    await page.route('**/__expand_coverage__', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+      <link rel="stylesheet" href="/styles/carousel.css">
+      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>` }))
+    await page.goto('/__expand_coverage__')
+    const result = await page.evaluate(async ({ entry, orientation }) => {
+      const { Carousel } = await import(entry)
+      const mount = (size, profile) => {
+        const host = document.body.appendChild(document.createElement('main'))
+        host.style.cssText = `width:${orientation === 'horizontal' ? size : 300}px;--carousel-expand-height:80px`
+        let context
+        const carousel = new Carousel(host, Array.from({ length: 4 }, (_, index) => ({
+          id: index, content: () => { const input = document.createElement('input'); input.value = `item-${index}`; return input },
+        })), { layout: 'expand', loop: true, gap: 0, transitionDuration: 0, orientation,
+          ...(orientation === 'vertical' ? { viewportHeight: size } : {}), ...profile,
+          plugins: [{ name: 'probe', install(ctx) { context = ctx } }],
+        })
+        const originals = carousel.getSlideElements()
+        const inputs = originals.map(element => element.firstChild)
+        inputs[0].value = 'retained edited state'
+        const navigation = []
+        carousel.on('slide:change', index => navigation.push(index))
+        function inspect(phase) {
+          context.setPositionDrag(context.getStep() * phase)
+          const frame = carousel.getRenderState()
+          const viewport = context.getViewport(), rect = viewport.getBoundingClientRect()
+          const intervals = frame.slides.map(slot => {
+            const box = slot.element.getBoundingClientRect()
+            const offset = orientation === 'horizontal' ? box.left - rect.left : box.top - rect.top
+            const size = orientation === 'horizontal' ? box.width : box.height
+            return [Math.max(0, offset), Math.min(frame.viewportSize, offset + size)]
+          }).filter(([start, end]) => end > start).sort((a, b) => a[0] - b[0])
+          let end = 0, discrepancy = 0
+          for (const [left, right] of intervals) { discrepancy = Math.max(discrepancy, Math.abs(left - end)); end = right }
+          discrepancy = Math.max(discrepancy, Math.abs(end - frame.viewportSize))
+          return { discrepancy, size: frame.viewportSize, count: frame.slides.length,
+            visibleOriginal2: frame.slides.find(slot => slot.index === 2 && !slot.isCopy)?.visible ?? 0,
+            inert: frame.slides.filter(slot => slot.isCopy).every(slot => slot.element.inert && slot.element.getAttribute('aria-hidden') === 'true'),
+            sameOwned: originals.every((element, index) => carousel.getSlideElement(index) === element && element.firstChild === inputs[index]),
+            value: inputs[0].value, scroll: [viewport.scrollLeft, viewport.scrollTop], navigation: navigation.length,
+          }
+        }
+        async function resize(size) {
+          context.setPosition(0)
+          if (orientation === 'horizontal') {
+            const updated = new Promise(resolve => carousel.once('resize', resolve))
+            host.style.width = `${size}px`
+            await updated
+          } else carousel.update({ viewportHeight: size })
+        }
+        return { inspect, resize, destroy() { carousel.destroy(); host.remove() } }
+      }
+      const profiles = [
+        [700, { expandVisible: 3, expandRatio: 1, expandPeek: 175 }],
+        [240, { expandVisible: 1, expandRatio: 4, expandPeek: 60 }],
+        [1400, { expandVisible: 2.4, expandRatio: 2.5, expandPeek: 60 }],
+      ]
+      const frames = []
+      for (let i = 0; i < profiles.length; i++) {
+        const subject = mount(...profiles[i])
+        try {
+          frames.push({ profile: i, stage: 'initial', frames: [0, .1, .5, .9, .99, 1, 3.9].map(subject.inspect) })
+          if (i === 2) {
+            await subject.resize(240)
+            frames.push({ profile: i, stage: 'narrow', frames: [0, .1, .5, .9, .99, 1, 3.9].map(subject.inspect) })
+            await subject.resize(1400)
+            frames.push({ profile: i, stage: 'wide', frames: [0, .1, .5, .9, .99, 1, 3.9].map(subject.inspect) })
+          }
+        } finally { subject.destroy() }
+      }
+      return frames
+    }, { entry, orientation })
+    for (const group of result) for (const frame of group.frames) {
+      expect(frame.discrepancy, JSON.stringify({ group: group.profile, stage: group.stage, frame })).toBeLessThan(.05)
+      expect(frame.inert && frame.sameOwned).toBe(true)
+      expect(frame.value).toBe('retained edited state')
+      expect(frame.scroll).toEqual([0, 0])
+      expect(frame.navigation).toBe(0)
+    }
+    expect(result[1].frames[0].visibleOriginal2).toBeGreaterThan(0)
+    expect(result.find(group => group.stage === 'narrow').frames[0].count).toBe(8)
+    expect(result.find(group => group.stage === 'wide').frames[0].count).toBe(4)
+  })
+}

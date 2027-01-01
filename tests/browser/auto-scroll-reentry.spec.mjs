@@ -5,7 +5,9 @@ test.beforeEach(async ({ page }) => {
   const failures = []
   errors.set(page, failures)
   page.on('pageerror', error => failures.push(error.message))
-  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  // Stop the clock before navigation so a slow load cannot pass the target.
+  await page.clock.install({ time: new Date('2025-12-31T23:59:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.route('**/__scroll_reentry__', route => route.fulfill({
     contentType: 'text/html',
     body: `<!doctype html><html><head>
@@ -15,7 +17,6 @@ test.beforeEach(async ({ page }) => {
       </head><body><div id="host"></div></body></html>`,
   }))
   await page.goto('/__scroll_reentry__')
-  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.evaluate(async () => {
     const lib = await import('/src/index.js')
     const slides = Array.from({ length: 8 }, (_, index) => ({ content: `<article>${index}</article>` }))
@@ -171,3 +172,71 @@ test('scope removal during the initial scroll render retires the not-yet-returne
   await page.clock.runFor(500)
   expect(await page.evaluate(() => window.scrollReentry.carousel.getRenderState().position)).toBe(stopped.position)
 })
+
+for (const name of ['autoplay', 'autoscroll']) {
+  for (const event of ['focusin', 'focusout']) {
+    test(`${name} tracks keyboard focus when a slide stops ${event} bubbling`, async ({ page }) => {
+      const result = await page.evaluate(({ name, event }) => {
+        const { lib, carousel } = window.scrollReentry
+        const slide = carousel.getSlideElement()
+        const button = slide.appendChild(document.createElement('button'))
+        slide.addEventListener(event, e => e.stopPropagation())
+        const plugin = name === 'autoplay'
+          ? lib.createAutoplay({ pauseOnHover: false })
+          : lib.createAutoScroll({ pauseOnHover: false })
+        carousel.use(plugin)
+        button.focus()
+        const paused = plugin.getState().paused
+        button.blur()
+        return { paused, runningAfterBlur: plugin.getState().running }
+      }, { name, event })
+      expect(result).toEqual({ paused: true, runningAfterBlur: true })
+    })
+  }
+
+  test(`${name} respects existing focus inside a closed shadow root at installation`, async ({ page }) => {
+    const result = await page.evaluate(name => {
+      const { lib, carousel, context } = window.scrollReentry
+      const host = document.createElement('section')
+      document.body.append(host)
+      const shadow = host.attachShadow({ mode: 'closed' })
+      const root = context.getRoot()
+      shadow.append(root)
+      root.tabIndex = 0
+      root.focus()
+      const plugin = name === 'autoplay'
+        ? lib.createAutoplay({ pauseOnHover: false })
+        : lib.createAutoScroll({ pauseOnHover: false })
+      carousel.use(plugin)
+      const paused = plugin.getState().paused
+      root.blur()
+      return { paused, runningAfterBlur: plugin.getState().running }
+    }, name)
+    expect(result).toEqual({ paused: true, runningAfterBlur: true })
+  })
+}
+
+for (const name of ['autoscroll', 'autoplay']) {
+  test(`${name} resumes when a mouse move reveals a missed primary release`, async ({ page }) => {
+    const states = await page.evaluate(async name => {
+      const { lib, carousel, context } = window.scrollReentry
+      const options = { pauseOnHover: false, pauseOnFocus: false, pauseOnInteraction: false }
+      const plugin = name === 'autoscroll' ? lib.createAutoScroll(options) : lib.createAutoplay(options)
+      carousel.use(plugin)
+      const running = () => plugin.getState().running
+      const results = [running()]
+      const mouse = { pointerType: 'mouse', pointerId: 1, bubbles: true }
+      for (const buttons of [0, 2]) {
+        context.getViewport().dispatchEvent(new PointerEvent('pointerdown', { ...mouse, button: 0, buttons: 1 }))
+        window.dispatchEvent(new PointerEvent('pointermove', { ...mouse, buttons: 3 }))
+        await Promise.resolve()
+        results.push(running())
+        window.dispatchEvent(new PointerEvent('pointermove', { ...mouse, buttons }))
+        await Promise.resolve()
+        results.push(running())
+      }
+      return results
+    }, name)
+    expect(states).toEqual([true, false, true, false, true])
+  })
+}

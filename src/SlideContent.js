@@ -23,8 +23,8 @@ export class SlideContent {
     return Number.isInteger(index) && index >= 0 ? index : fallback
   }
 
-  #error(index, error, report = this.#report) {
-    report(index, error instanceof Error ? error : new Error(String(error)))
+  #error(index, error, details, report = this.#report) {
+    report(index, error instanceof Error ? error : new Error(String(error)), details)
   }
 
   #dispose(owner, report = this.#report) {
@@ -33,7 +33,7 @@ export class SlideContent {
     if (this.#owners.get(owner.wrapper) === owner) this.#owners.delete(owner.wrapper)
     if (elementOwners.get(owner.element) === owner) elementOwners.delete(owner.element)
     try { synchronous(owner.destroy?.(), 'slide content destroy()') }
-    catch (error) { this.#error(this.#index(owner.wrapper, owner.index), error, report) }
+    catch (error) { this.#error(this.#index(owner.wrapper, owner.index), error, { phase: 'cleanup', slide: owner.slide }, report) }
   }
 
   #reset(wrapper, current) {
@@ -46,14 +46,14 @@ export class SlideContent {
     return current()
   }
 
-  #acquire(value, wrapper, index) {
+  #acquire(value, wrapper, index, slide) {
     const resource = !isHTMLElement(value) && value && typeof value === 'object' ? value : null
     const element = resource ? resource.element : value
     const destroy = resource?.destroy
     if (destroy !== undefined && typeof destroy !== 'function') {
       throw new TypeError('Carousel: slide content destroy must be a function')
     }
-    const owner = { wrapper, element, index, released: false,
+    const owner = { wrapper, element, index, slide, released: false,
       destroy: destroy ? () => destroy.call(resource) : undefined }
     if (!isHTMLElement(element)) {
       this.#dispose(owner)
@@ -66,7 +66,7 @@ export class SlideContent {
     return owner
   }
 
-  render(wrapper, content, index, isCurrent = () => true) {
+  render(wrapper, content, index, isCurrent = () => true, slide) {
     const current = this.#begin(wrapper, isCurrent)
     let owner = null
     try {
@@ -76,7 +76,7 @@ export class SlideContent {
         const value = typeof content === 'function'
           ? synchronous(content(), 'slide content factory()')
           : content.cloneNode(true)
-        owner = this.#acquire(value, wrapper, index)
+        owner = this.#acquire(value, wrapper, index, slide)
         if (!current()) { this.#dispose(owner); return false }
         this.#owners.set(wrapper, owner)
         wrapper.appendChild(owner.element)
@@ -99,7 +99,7 @@ export class SlideContent {
       if (!current()) return false
       wrapper.dataset.rendered = 'error'
       wrapper.classList.add('carousel__slide--error')
-      this.#error(index, error)
+      this.#error(index, error, { phase: 'render', slide })
       return false
     }
   }

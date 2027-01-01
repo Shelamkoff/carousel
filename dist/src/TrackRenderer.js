@@ -4,6 +4,7 @@ import { SlideContent } from './SlideContent.js'
 import { resolveLayoutSlots } from './layouts.js'
 import { writeSlideProgress } from './renderState.js'
 import { createNavigationGeometry } from './NavigationGeometry.js'
+import { getExpandCopyCycles } from './expand.js'
 
 /**
  * DOM construction and positioning.
@@ -19,6 +20,8 @@ export class TrackRenderer {
   #slideElements = []
   /** @type {HTMLElement[]} */
   #copies = []
+  /** @type {Set<HTMLElement>} Custom loop copies that have intersected the viewport. */
+  #heightCopies = new Set()
   /** @type {import('./types').SlideData[]} */
   #sourceSlides = []
   /** @type {Array<import('./types').SlideData['content']>} */
@@ -53,12 +56,12 @@ export class TrackRenderer {
   #geometry = null
   #failedGeometry = false
   #measurementDepth = 0
-  /** @type {((index: number, error: Error) => void) | null} */
+  /** @type {((index: number, error: Error, details: import('./types').SlideErrorDetails) => void) | null} */
   #onRenderError = null
   #document = null
   #view = null
   #revision = 0
-  #content = new SlideContent((index, error) => this.#reportRenderError(index, error))
+  #content = new SlideContent((index, error, details) => this.#reportRenderError(index, error, details))
 
   /**
    * @param {HTMLElement} container
@@ -131,6 +134,7 @@ export class TrackRenderer {
     const revision = this.#revision
     const retired = this.#copies
     this.#copies = []
+    this.#heightCopies.clear()
     this.#slotInputs = null
     // Custom element callbacks may rebuild or destroy while copies detach.
     // Retire the complete old set without touching a nested rebuild's copies.
@@ -140,13 +144,7 @@ export class TrackRenderer {
     const count = this.#slideElements.length
     // Fractional views still need one extra wrap slot while dragging.
     if (count === 0) return
-    let cycles = count <= Math.ceil(perView) ? Math.ceil(perView / count) : 0
-    if (this.#geometry && !this.#geometry.uniform && this.#geometry.loopLength > 0) {
-      const largest = this.#geometry.slides.reduce((size, slide) => Math.max(size, slide.size), 0)
-      if (this.#geometry.loopLength <= this.viewportSize + largest) {
-        cycles = Math.max(cycles, Math.ceil(this.viewportSize / this.#geometry.loopLength))
-      }
-    }
+    const cycles = this.#copyCycles(perView, count)
     for (let cycle = 1; cycle <= cycles; cycle++) {
       for (let i = 0; i < count; i++) {
         const snapshot = createDecorativeSnapshot(this.#slideElements[i], () => this.#revision === revision)
@@ -159,6 +157,29 @@ export class TrackRenderer {
         snapshot.restoreScroll()
       }
     }
+  }
+
+  #copyCycles(perView, count) {
+    if (!this.#isLoop || count <= 0 || perView <= 0) return 0
+    let cycles = count <= Math.ceil(perView) ? Math.ceil(perView / count) : 0
+    if (this.#geometry && !this.#geometry.uniform && this.#geometry.loopLength > 0) {
+      const largest = this.#geometry.slides.reduce((size, slide) => Math.max(size, slide.size), 0)
+      if (this.#geometry.loopLength <= this.viewportSize + largest) {
+        cycles = Math.max(cycles, Math.ceil(this.viewportSize / this.#geometry.loopLength))
+      }
+    }
+    if (this.#layoutOptions.layout === 'expand') {
+      cycles = getExpandCopyCycles(this.viewportSize, perView, this.#layoutOptions.expandRatio,
+        this.#layoutOptions.expandPeek, this.#gap, count, cycles)
+    }
+    return cycles
+  }
+
+  /** A measured expanding layout can require more visual occurrences after resize. */
+  expandCopyCapacityChanged() {
+    if (!this.#isLoop || this.#layoutOptions.layout !== 'expand') return false
+    const count = this.#slideElements.length
+    return this.#copies.length !== this.#copyCycles(this.#layoutOptions.visibleSlides ?? this.#slidesPerView, count) * count
   }
 
   /** @param {number} index */
@@ -192,8 +213,9 @@ export class TrackRenderer {
 
   #setupResizeObserver() {
     if (!this.#viewport) return
-    this.#lastViewportSize = this.#measureViewportSize()
-    this.#lastViewportCrossSize = this.#vertical ? this.#viewport.offsetWidth : 0
+    const { size, crossSize } = this.#measureViewportDimensions()
+    this.#lastViewportSize = size
+    this.#lastViewportCrossSize = crossSize
     const Observer = this.#view?.ResizeObserver ?? ResizeObserver
     const observer = new Observer(() => {
       // Delivery only invalidates layout. Measuring offsetWidth/offsetHeight
@@ -214,7 +236,13 @@ export class TrackRenderer {
       if (this.#slideResizeObserver === observer) this.#scheduleObservedLayout()
     })
     this.#slideResizeObserver = observer
-    for (const slide of this.#slideElements) observer.observe(slide)
+    for (const slide of this.#slideElements) {
+      if (this.#vertical) observer.observe(slide)
+      else observer.observe(slide, { box: 'border-box' })
+    }
+    if (this.#usesCustomCopyHeight()) {
+      for (const copy of this.#copies) observer.observe(copy, { box: 'border-box' })
+    }
   }
 
   #scheduleObservedLayout() {
@@ -230,8 +258,7 @@ export class TrackRenderer {
         if (this.#observedLayoutFrame !== frame) return
         this.#observedLayoutFrame = null
         if (!this.#viewport) return
-        const size = this.#measureViewportSize()
-        const crossSize = this.#vertical ? this.#viewport.offsetWidth : 0
+        const { size, crossSize } = this.#measureViewportDimensions()
         if (size !== this.#lastViewportSize || crossSize !== this.#lastViewportCrossSize) {
           this.#lastViewportSize = size
           this.#lastViewportCrossSize = crossSize
@@ -259,7 +286,7 @@ export class TrackRenderer {
   /** @param {(previousSlideSize: number) => void} cb */
   onResize(cb) { this.#onResize = cb }
 
-  /** @param {(index: number, error: Error) => void} cb */
+  /** @param {(index: number, error: Error, details: import('./types').SlideErrorDetails) => void} cb */
   onRenderError(cb) { this.#onRenderError = cb }
   onLayoutError(cb) { this.#onLayoutError = cb }
   onGeometryError(cb) { this.#onGeometryError = cb }
@@ -267,15 +294,15 @@ export class TrackRenderer {
   get isMeasuringGeometry() { return this.#measurementDepth > 0 }
   get revision() { return this.#revision }
 
-  #reportRenderError(index, error, handler = this.#onRenderError) {
-    if (handler) handler(index, error)
+  #reportRenderError(index, error, details, handler = this.#onRenderError) {
+    if (handler) handler(index, error, details)
     else console.error(`Carousel: failed to render slide ${index}`, error)
   }
 
   /** @param {HTMLElement} el @param {import('./types').SlideData} slide @param {number} index */
   #renderContent(el, slide, index) {
     const revision = this.#revision
-    return this.#content.render(el, slide.content, index, () => this.#revision === revision)
+    return this.#content.render(el, slide.content, index, () => this.#revision === revision, slide)
   }
 
   /** @param {number} trackIndex @param {import('./types').SlideData} slide */
@@ -341,8 +368,27 @@ export class TrackRenderer {
     }
   }
 
-  #measureViewportSize() {
-    return this.#vertical ? this.#viewport.offsetHeight : this.#viewport.offsetWidth
+  #measureViewportDimensions() {
+    const viewport = this.#viewport
+    const style = viewport.getClientRects?.().length ? this.#view?.getComputedStyle?.(viewport) : null
+    const pixels = value => typeof value === 'string' && value.endsWith('px') ? Number.parseFloat(value) : NaN
+    const measure = dimension => {
+      const fallback = () => dimension === 'height' ? viewport.offsetHeight : viewport.offsetWidth
+      if (!style) return fallback()
+      // Use the untransformed fractional layout border box, consistent with
+      // offsetWidth/offsetHeight, instead of rounding away part of a viewport.
+      let size = pixels(style[dimension])
+      if (style.boxSizing === 'content-box') {
+        size += dimension === 'height'
+          ? pixels(style.paddingTop) + pixels(style.paddingBottom) + pixels(style.borderTopWidth) + pixels(style.borderBottomWidth)
+          : pixels(style.paddingLeft) + pixels(style.paddingRight) + pixels(style.borderLeftWidth) + pixels(style.borderRightWidth)
+      } else if (style.boxSizing !== 'border-box') return fallback()
+      return Number.isFinite(size) && size > 0 ? size : fallback()
+    }
+    return {
+      size: measure(this.#vertical ? 'height' : 'width'),
+      crossSize: this.#vertical ? measure('width') : 0,
+    }
   }
 
   /** @param {number} slidesPerView @param {number} gap */
@@ -359,9 +405,9 @@ export class TrackRenderer {
   #recalcSlideSize() {
     if (!this.#viewport) return false
     const revision = this.#revision
-    const size = this.#measureViewportSize()
+    const { size, crossSize } = this.#measureViewportDimensions()
     this.#lastViewportSize = size
-    this.#lastViewportCrossSize = this.#vertical ? this.#viewport.offsetWidth : 0
+    this.#lastViewportCrossSize = crossSize
     const totalGap = this.#gap * (this.#slidesPerView - 1)
     this.#slideSize = Math.max(0, (size - totalGap) / this.#slidesPerView)
 
@@ -426,6 +472,28 @@ export class TrackRenderer {
     return this.#revision === revision
   }
 
+  #usesCustomCopyHeight() {
+    return this.#isLoop && !this.#vertical && typeof this.#layoutOptions.layout === 'object'
+  }
+
+  #measureSlideHeight(element) {
+    const fallback = () => element.offsetHeight || element.scrollHeight
+    if (!element.getClientRects?.().length) return fallback()
+    const style = this.#view?.getComputedStyle?.(element)
+    if (!style) return fallback()
+
+    // CSSOM resolves the used height without including visual transforms.
+    // offsetHeight rounds to whole CSS pixels, which can clip a fractional
+    // bottom edge and miss height-only ResizeObserver changes.
+    const pixels = value => typeof value === 'string' && value.endsWith('px') ? Number.parseFloat(value) : NaN
+    let height = pixels(style.height)
+    if (style.boxSizing === 'content-box') {
+      height += pixels(style.paddingTop) + pixels(style.paddingBottom)
+        + pixels(style.borderTopWidth) + pixels(style.borderBottomWidth)
+    } else if (style.boxSizing !== 'border-box') return fallback()
+    return Number.isFinite(height) && height > 0 ? height : fallback()
+  }
+
   #updateTrackHeight() {
     if (!this.#track) return
     if (this.#vertical) {
@@ -437,7 +505,13 @@ export class TrackRenderer {
     // Use scrollHeight as fallback since offsetHeight may be 0 before content renders
     let maxH = 0
     for (const el of this.#slideElements) {
-      maxH = Math.max(maxH, el.offsetHeight || el.scrollHeight)
+      maxH = Math.max(maxH, this.#measureSlideHeight(el))
+    }
+    // A numeric layout may give a decorative copy a narrower width than
+    // its original. Include copies that have actually entered the viewport;
+    // retain their contribution across navigation until this layout is rebuilt.
+    for (const copy of this.#heightCopies) {
+      if (copy.style.width !== '0px') maxH = Math.max(maxH, this.#measureSlideHeight(copy))
     }
     const height = maxH + 'px'
     if (this.#track.style.height !== height) this.#track.style.height = height
@@ -454,6 +528,11 @@ export class TrackRenderer {
     const revision = ++this.#revision
     this.#lastSlots = null
     this.#configureCopies(this.#layoutOptions.visibleSlides ?? this.#slidesPerView)
+    if (this.#revision !== revision) return false
+    if (this.#usesCustomCopyHeight()) {
+      this.#setupSlideResizeObserver()
+      this.#scheduleObservedLayout()
+    }
     return this.#revision === revision
   }
 
@@ -538,6 +617,12 @@ export class TrackRenderer {
     }
     if (this.#revision !== revision) return false
     this.#track.style.transform = 'none'
+    const trackCopyHeight = this.#usesCustomCopyHeight() && !this.#failedLayout
+    let heightChanged = false
+    if (!trackCopyHeight && this.#heightCopies.size) {
+      this.#heightCopies.clear()
+      heightChanged = true
+    }
     for (const slot of slots) {
       const el = slot.element
       if (layout !== 'standard') {
@@ -548,8 +633,15 @@ export class TrackRenderer {
       }
       el.style.transform = this.#vertical
         ? `translate3d(0, ${slot.offset}px, 0)` : `translate3d(${slot.offset}px, 0, 0)`
+      if (trackCopyHeight && slot.isCopy && slot.size > 0 && this.#lastViewportSize > 0
+        && slot.offset < this.#lastViewportSize && slot.offset + slot.size > 0
+        && !this.#heightCopies.has(el)) {
+        this.#heightCopies.add(el)
+        heightChanged = true
+      }
     }
     this.#lastSlots = slots
+    if (heightChanged) this.#scheduleObservedLayout()
     return true
   }
 
@@ -671,6 +763,7 @@ export class TrackRenderer {
     this.#lastSlots = null
     this.#slotInputs = null
     this.#copies = []
+    this.#heightCopies.clear()
     this.#root = null
     this.#viewport = null
     this.#track = null
@@ -680,7 +773,7 @@ export class TrackRenderer {
     this.#sourceKeys = []
     this.#document = null
     this.#view = null
-    this.#content.destroy((index, error) => this.#reportRenderError(index, error, report))
+    this.#content.destroy((index, error, details) => this.#reportRenderError(index, error, details, report))
     for (const copy of copies) copy.remove()
     root?.remove()
   }

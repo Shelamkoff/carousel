@@ -14,8 +14,10 @@ export function isSurfaceTransition(transition) {
 export class SurfaceTransition {
   #viewport
   #definition
+  #name
   #input
   #overlay
+  #hitShield = null
   #instance = null
   #initialized = false
   #destroyed = false
@@ -40,7 +42,9 @@ export class SurfaceTransition {
     this.#commitAt = definition.commitAt ?? 1
     this.#overlay = viewport.ownerDocument.createElement('div')
     this.#overlay.className = 'carousel__transition carousel__transition--surfaces'
-    this.#overlay.dataset.transition = definition.name
+    // Capture the active layer's identity before entering renderer callbacks.
+    this.#name = definition.name
+    this.#overlay.dataset.transition = this.#name
     this.#overlay.setAttribute('aria-hidden', 'true')
     this.#overlay.inert = true
     Object.assign(this.#overlay.style, {
@@ -49,7 +53,7 @@ export class SurfaceTransition {
     })
   }
 
-  get name() { return this.#definition.name }
+  get name() { return this.#name }
   get commitAt() { return this.#commitAt }
 
   /** Core registers this owner before clone/create callbacks can reenter. */
@@ -75,6 +79,24 @@ export class SurfaceTransition {
     // Keep native focus and media alive. visibility:hidden would blur inputs;
     // opacity masks pixels while the ledger preserves newer application writes.
     if (input.trackElement) {
+      // A descendant can explicitly override the inherited pointer-events
+      // rule on the hidden track, including inside a shadow tree. Keep the
+      // inert snapshots and live focus unchanged; a separate transparent
+      // hit surface intercepts pointer input over the hidden originals.
+      // It inherits the viewport's own pointer policy and sits below the
+      // carousel controls, so normal viewport gestures remain available.
+      const viewport = this.#viewport
+      const shield = viewport.ownerDocument.createElement('div')
+      this.#hitShield = shield
+      shield.className = 'carousel__surface-hit-shield'
+      shield.setAttribute('aria-hidden', 'true')
+      Object.assign(shield.style, {
+        position: 'absolute', inset: '0', pointerEvents: 'inherit',
+        background: 'transparent', zIndex: '1',
+      })
+      try { viewport.appendChild(shield) }
+      finally { if (!current()) shield.remove() }
+      if (!current()) return
       this.#styles.set(input.trackElement, 'opacity', '0')
       this.#styles.set(input.trackElement, 'pointer-events', 'none')
     }
@@ -101,7 +123,11 @@ export class SurfaceTransition {
     if (!Number.isFinite(progress) || progress < 0 || progress > 1) {
       throw new RangeError('Carousel: surface transition progress must be between 0 and 1')
     }
-    synchronous(this.#instance.render(progress), 'surface transition render()')
+    const instance = this.#instance
+    const render = instance.render
+    // A structural renderer accessor can synchronously retire this owner.
+    if (this.#destroyed || this.#instance !== instance) return
+    synchronous(Reflect.apply(render, instance, [progress]), 'surface transition render()')
   }
 
   destroy() {
@@ -109,15 +135,20 @@ export class SurfaceTransition {
     this.#destroyed = true
     const instance = this.#instance
     const overlay = this.#overlay
+    const shield = this.#hitShield
     this.#instance = null
     this.#overlay = null
+    this.#hitShield = null
     this.#viewport = null
     this.#input = null
     try {
       if (typeof instance?.destroy === 'function') synchronous(instance.destroy(), 'surface transition destroy()')
     } finally {
       try { overlay?.remove() }
-      finally { this.#styles.clear() }
+      finally {
+        try { shield?.remove() }
+        finally { this.#styles.clear() }
+      }
     }
   }
 }

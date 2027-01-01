@@ -1,3 +1,4 @@
+import { captureNavigationFocus } from '../dom.js'
 import { getLastSlideIndex } from '../navigation.js'
 
 /**
@@ -15,6 +16,7 @@ export function createDots(options = {}) {
   let loopAnchor = 0
   /** @type {HTMLElement[]} */
   let dotEls = []
+  let dotTargets = []
 
   const clickable = options.clickable ?? true
   const { pageLabel = 'Go to page' } = options
@@ -46,7 +48,7 @@ export function createDots(options = {}) {
 
     const maxIndex = getLastSlideIndex(count, ctx.getSlidesPerView())
     for (let index = 0; index <= maxIndex; index += step) targets.push(index)
-    if (targets.at(-1) !== maxIndex) targets.push(maxIndex)
+    if (targets[targets.length - 1] !== maxIndex) targets.push(maxIndex)
     return targets
   }
 
@@ -69,12 +71,18 @@ export function createDots(options = {}) {
     if (!container || !ctx) return
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
-    const root = container.getRootNode?.() ?? document
-    const focusedPage = dotEls.indexOf(root.activeElement)
-    container.replaceChildren()
+    const focus = captureNavigationFocus(container, dotEls)
+    const previousTarget = dotTargets[focus.index]
+    const previousContainer = container
+    focus.edit(() => previousContainer.replaceChildren())
+    if (ctx !== owner || container !== previousContainer) return
+    const redirected = focus.retiredRedirectIndex(dotEls)
+    const restoreTarget = redirected >= 0 ? dotTargets[redirected] : previousTarget
     dotEls = []
 
     const targets = getTargets()
+    dotTargets = targets
+
     for (let i = 0; i < targets.length; i++) {
       const dot = document.createElement(clickable ? 'button' : 'span')
       dot.className = 'carousel__dot'
@@ -95,10 +103,9 @@ export function createDots(options = {}) {
     }
 
     updateActive()
-    // Rebuilding retires old listeners. Restore keyboard navigation on the
-    // same page (or the last remaining page) unless focus has moved elsewhere.
-    if (focusedPage >= 0 && (!root.activeElement || root.activeElement === document.body)) {
-      dotEls[Math.min(focusedPage, dotEls.length - 1)]?.focus({ preventScroll: true })
+    if (ctx === owner && focus.index >= 0) {
+      const current = dotTargets.indexOf(restoreTarget)
+      focus.restore(dotEls[current >= 0 ? current : getActivePage()])
     }
   }
 
@@ -146,6 +153,7 @@ export function createDots(options = {}) {
       container?.remove()
       container = null
       dotEls = []
+      dotTargets = []
       ctx = null
       loopAnchor = 0
     },

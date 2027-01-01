@@ -22,7 +22,7 @@ test.afterEach(async ({ page }) => {
 
 async function mount(page, model = {}) {
   await page.evaluate(async model => {
-    const lib = await import('/src/index.js')
+    const lib = await import(model.entry ?? '/src/index.js')
     const scroll = lib.createAutoScroll({ speed: 80, pauseOnHover: false, pauseOnFocus: false, ...model.scroll })
     const events = []
     const probe = { name: 'probe', install(context) { window.motionContext = context } }
@@ -272,3 +272,187 @@ test('autoplay and continuous playback are rejected in either installation order
   expect(result).toHaveLength(2)
   expect(result.every(message => message.includes('autoplay and autoscroll'))).toBe(true)
 })
+
+test('continuous scrolling resumes when a child stops pointercancel bubbling', async ({ page }) => {
+  await mount(page)
+  const paused = await page.evaluate(() => {
+    const card = document.querySelector('#host article')
+    const pointer = { pointerId: 11, button: 0, pointerType: 'touch', isPrimary: true, bubbles: true }
+    card.addEventListener('pointercancel', event => event.stopPropagation())
+    card.dispatchEvent(new PointerEvent('pointerdown', pointer))
+    const paused = window.fixture.scroll.getState().paused
+    card.dispatchEvent(new PointerEvent('pointercancel', pointer))
+    return paused
+  })
+  expect(paused).toBe(true)
+  await page.clock.runFor(64)
+  expect(await read(page)).toMatchObject({ running: true, paused: false, phase: 'scroll' })
+})
+
+test('uninstalling swipe during a drag lets continuous scrolling resume on release', async ({ page }) => {
+  await mount(page, { swipe: true, options: { transitionDuration: 0 }, scroll: { pauseOnInteraction: false } })
+  const bounds = await page.locator('.carousel__viewport').boundingBox()
+  await page.mouse.move(bounds.x + 120, bounds.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x + 60, bounds.y + 5)
+  expect((await read(page)).phase).toBe('drag')
+  await page.evaluate(() => window.fixture.carousel.unuse('swipe'))
+  await page.mouse.up()
+  await page.clock.runFor(250)
+  expect(await read(page)).toMatchObject({ running: true, phase: 'scroll' })
+})
+
+for (const swipeFirst of [true, false]) {
+  for (const transitionDuration of [0, 400]) {
+    test(`stationary tap preserves fractional scrolling (swipeFirst=${swipeFirst}, duration=${transitionDuration})`, async ({ page }) => {
+      await mount(page, { swipe: true, swipeFirst, options: { transitionDuration } })
+      await page.clock.runFor(250)
+      const position = (await read(page)).position
+      expect(position).toBeGreaterThan(0)
+      const bounds = await page.locator('.carousel__viewport').boundingBox()
+      await page.mouse.click(bounds.x + 120, bounds.y + 5)
+      expect((await read(page)).position).toBe(position)
+      await page.clock.runFor(250)
+      expect(await read(page)).toMatchObject({ running: true, phase: 'scroll' })
+      expect((await read(page)).position).toBeGreaterThan(position)
+    })
+  }
+}
+
+test('viewport breakpoint changes retain the fractional continuous scroll coordinate', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 800 })
+  await mount(page, { options: { slidesPerView: 1, gap: 0,
+    breakpoints: { 1000: { slidesPerView: 2 } } }, scroll: { speed: 100 } })
+  await page.clock.runFor(400)
+  await page.evaluate(() => {
+    const { carousel } = window.fixture
+    const snapshot = () => ({
+      position: carousel.getRenderState().position,
+      step: carousel.getNavigationGeometry().step,
+    })
+    let before
+    carousel.on('render:reset', () => { before = snapshot() })
+    carousel.on('resize', ({ slidesPerView }) => {
+      if (slidesPerView === 2 && window.breakpointFrame === undefined) {
+        window.breakpointFrame = { before, after: snapshot() }
+      }
+    })
+  })
+  await page.setViewportSize({ width: 1200, height: 800 })
+  // Native media-query delivery is independent of Playwright's emulated clock.
+  // Wait for the observed resize rather than assuming it arrived by a frame.
+  await expect.poll(async () => {
+    await page.clock.runFor(20)
+    return page.evaluate(() => window.breakpointFrame !== undefined)
+  }).toBe(true)
+  const { before, after } = await page.evaluate(() => window.breakpointFrame)
+  expect(before.position).toBeGreaterThan(30)
+  expect(after.step).toBeCloseTo(before.step / 2, 8)
+  expect(after.position / after.step).toBeCloseTo(before.position / before.step, 8)
+  await page.clock.runFor(100)
+  expect(await read(page)).toMatchObject({ running: true, phase: 'scroll' })
+})
+
+for (const orientation of ['horizontal', 'vertical']) {
+  for (const loop of [false, true]) {
+    for (const swipeFirst of [true, false]) {
+      for (const transitionDuration of [0, 400]) {
+        for (const gesture of ['cross-axis', 'cancel-before-axis']) {
+          test(`unclaimed ${gesture} preserves fractional scrolling (${orientation}, loop=${loop}, swipeFirst=${swipeFirst}, duration=${transitionDuration})`, async ({ page }) => {
+            await mount(page, { swipe: true, swipeFirst, options: { orientation, loop, transitionDuration, viewportHeight: 360 } })
+            await page.clock.runFor(250)
+            const position = (await read(page)).position
+            expect(position).toBeGreaterThan(10)
+            const bounds = await page.locator('.carousel__viewport').boundingBox()
+            const x = bounds.x + 120
+            const y = bounds.y + 5
+            if (gesture === 'cancel-before-axis') {
+              await page.evaluate(() => {
+                const { host } = window.fixture
+                host.querySelector('.carousel__viewport').addEventListener('pointerdown', event => {
+                  window.fixture.pointerId = event.pointerId
+                }, { once: true })
+              })
+            }
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            expect(await read(page)).toMatchObject({ running: false, position })
+            if (gesture === 'cross-axis') {
+              await page.mouse.move(x + (orientation === 'vertical' ? 50 : 0), y + (orientation === 'horizontal' ? 50 : 0))
+              await page.clock.runFor(500)
+              expect(await read(page)).toMatchObject({ running: false, position })
+            } else {
+              // Cancel the real mouse's held pointer before its direction is
+              // claimed; the native browser need not physically lose focus.
+              await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', {
+                pointerId: window.fixture.pointerId, pointerType: 'mouse', isPrimary: true,
+              })))
+              expect((await read(page)).position).toBe(position)
+            }
+            await page.mouse.up()
+            await page.clock.runFor(250)
+            const after = await read(page)
+            expect(after).toMatchObject({ running: true, phase: 'scroll', index: 0 })
+            expect(after.position - position).toBeGreaterThan(18)
+            expect(after.position - position).toBeLessThan(21)
+            expect(await page.evaluate(() => window.fixture.events.filter(event => event.name.startsWith('transition:')))).toEqual([])
+          })
+        }
+      }
+    }
+  }
+}
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const loop of [false, true]) for (const orientation of ['horizontal', 'vertical']) {
+    test(`velocity accessors retain newer partial updates without snapping (${entry}, loop=${loop}, ${orientation})`, async ({ page }) => {
+      await mount(page, { entry, options: { loop, orientation, viewportHeight: 360 } })
+      await page.clock.runFor(600)
+      const before = await read(page)
+      const receipt = await page.evaluate(() => {
+        const { scroll, carousel } = window.fixture
+        const velocities = []
+        const off = carousel.on('autoscroll:state', state => velocities.push([state.speed, state.direction]))
+        let reads = 0
+        scroll.update(Object.create({
+          get direction() { reads++; scroll.update({ speed: 160 }); return 'backward' },
+        }))
+        off()
+        return { reads, velocities, state: scroll.getState(), position: carousel.getRenderState().position }
+      })
+      expect(receipt).toMatchObject({ reads: 1, position: before.position,
+        velocities: [[160, 'forward'], [160, 'backward']],
+        state: { speed: 160, direction: 'backward', running: true, active: true } })
+      await page.clock.runFor(200)
+      const after = await read(page)
+      expect(before.position - after.position).toBeGreaterThan(29)
+      expect(before.position - after.position).toBeLessThan(34)
+      expect(after).toMatchObject({ phase: 'scroll', renderDirection: -1 })
+
+      const stopped = await page.evaluate(() => {
+        const { scroll, carousel } = window.fixture
+        scroll.stop()
+        const position = carousel.getRenderState().position
+        let reads = 0
+        scroll.update({
+          get speed() {
+            if (++reads > 1) throw Error('speed read twice')
+            scroll.update({ direction: 'forward' })
+            return 120
+          },
+        })
+        return { reads, position, state: scroll.getState() }
+      })
+      expect(stopped).toMatchObject({ reads: 1, position: after.position,
+        state: { speed: 120, direction: 'forward', running: false, active: false } })
+      await page.clock.runFor(300)
+      expect((await read(page)).position).toBe(stopped.position)
+      await page.evaluate(() => window.fixture.scroll.start())
+      await page.clock.runFor(200)
+      const resumed = await read(page)
+      expect(resumed.position - stopped.position).toBeGreaterThan(21)
+      expect(resumed.position - stopped.position).toBeLessThan(26)
+      expect(resumed).toMatchObject({ speed: 120, direction: 'forward', running: true, phase: 'scroll', renderDirection: 1 })
+    })
+  }
+}

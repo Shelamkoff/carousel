@@ -1,3 +1,4 @@
+import '@shelamkoff/carousel/styles.css'
 import {
   Carousel,
   carouselStylesUrl,
@@ -53,9 +54,11 @@ carousel.on('slide:change', ({ index, slide: currentSlide }) => {
   void selected
   void content
 })
-carousel.on('slide:error', ({ error }) => {
+carousel.on('slide:error', ({ error, slide, phase }) => {
   const problem: Error = error
-  void problem
+  const source: SlideData = slide
+  const stage: 'render' | 'cleanup' = phase
+  void [problem, source, stage]
 })
 carousel.on('motion:idle', ({ index, position, reason }) => {
   const selected: number = index
@@ -112,4 +115,52 @@ void running
 
 const event: keyof CarouselEventMap = 'transition:end'
 void event
+// Both core and plugin listeners are dispatched without an owning receiver.
+const receiverOwner = {
+  indices: [] as number[],
+  listener(this: { indices: number[] }, { index }: CarouselEventMap['slide:change'][0]) {
+    this.indices.push(index)
+  },
+}
+// @ts-expect-error a detached listener cannot require this owner
+carousel.on('slide:change', receiverOwner.listener)
+// @ts-expect-error once has the same receiver contract
+carousel.once('slide:change', receiverOwner.listener)
+const boundReceiver = receiverOwner.listener.bind(receiverOwner)
+carousel.on('slide:change', boundReceiver)
+carousel.on('slide:change', function (this: void, { index }) { index satisfies number })
+carousel.once('slide:change', boundReceiver)
+carousel.off('slide:change', receiverOwner.listener) // off compares identity, not invocation
+carousel.off('slide:change', boundReceiver)
+carousel.on('slide:change', function ({ index }) {
+  const receiver: undefined = this
+  index satisfies number
+  void receiver
+})
+carousel.once('destroy', function () {
+  const receiver: undefined = this
+  void receiver
+})
+const receiverPlugin: CarouselPlugin = {
+  name: 'receiver-check',
+  install(ctx) {
+    // @ts-expect-error plugin subscriptions also dispatch detached
+    ctx.on('slide:change', receiverOwner.listener)
+    // @ts-expect-error plugin one-time subscriptions dispatch detached
+    ctx.once('slide:change', receiverOwner.listener)
+    ctx.on('slide:change', boundReceiver)
+    ctx.on('slide:change', function (this: void, { index }) { index satisfies number })
+    ctx.once('slide:change', boundReceiver)
+    ctx.on('slide:change', function ({ index }) {
+      const receiver: undefined = this
+      index satisfies number
+      void receiver
+    })
+    ctx.once('destroy', function () {
+      const receiver: undefined = this
+      void receiver
+    })
+  },
+}
+void receiverPlugin
 carousel.destroy()

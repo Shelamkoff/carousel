@@ -22,6 +22,12 @@ export interface SlideData {
   meta?: Record<string, unknown>
 }
 
+export interface SlideErrorDetails {
+  /** The source whose render or acquired resource failed, even after removal. */
+  readonly slide: SlideData
+  readonly phase: 'render' | 'cleanup'
+}
+
 export type SlidePatch = Partial<Omit<SlideData, 'id'>>
 
 /* ── Transition ── */
@@ -65,8 +71,8 @@ export interface CarouselScrollMotion {
 
 export interface PluginContext {
   // Events
-  on<Event extends CarouselEventName>(event: Event, handler: (...args: CarouselEventMap[Event]) => void): () => void
-  once<Event extends CarouselEventName>(event: Event, handler: (...args: CarouselEventMap[Event]) => void): () => void
+  on<Event extends CarouselEventName>(event: Event, handler: (this: undefined, ...args: CarouselEventMap[Event]) => void): () => void
+  once<Event extends CarouselEventName>(event: Event, handler: (this: undefined, ...args: CarouselEventMap[Event]) => void): () => void
   emit<Event extends CarouselEventName>(event: Event, ...args: CarouselEventMap[Event]): void
 
   // Navigation
@@ -123,6 +129,7 @@ export interface PluginContext {
   getSlideElements(): HTMLElement[]
   getVisualElements(): HTMLElement[]
   getSlideElement(index: number): HTMLElement | null
+  /** True for live content; false for incomplete renders or calls from a retired scope. */
   renderSlide(index: number): boolean
   refreshLayout(): void
 }
@@ -226,7 +233,10 @@ export interface CarouselEventMap {
   'autoplay:state': [payload: AutoplayState]
   'autoscroll:state': [payload: AutoScrollState]
   'slide:lazyload': [payload: { index: number; element: HTMLElement }]
-  'slide:error': [payload: { index: number; error: Error }]
+  'slide:error': [payload: SlideErrorDetails & {
+    /** Last known wrapper index for cleanup, attempted index for render. */
+    index: number; error: Error
+  }]
   'destroy': []
 }
 

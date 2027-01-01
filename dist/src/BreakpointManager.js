@@ -1,3 +1,5 @@
+import { listenMediaQuery } from './dom.js'
+
 function sortedBreakpoints(breakpoints) {
   return Object.entries(breakpoints ?? {})
     .map(([key, options]) => [Number(key), options])
@@ -19,7 +21,7 @@ export class BreakpointManager {
   /** @type {[number, Partial<import('./types').CarouselOptions>][]} — sorted ascending */
   #breakpoints
 
-  /** @type {{ mql: MediaQueryList, handler: () => void }[]} */
+  /** @type {{ mql: MediaQueryList, remove: () => void }[]} */
   #queries = []
 
   /** @type {(() => void) | null} */
@@ -32,26 +34,34 @@ export class BreakpointManager {
    */
   constructor(baseOptions, breakpoints, view = window) {
     this.#view = view
-    this.#baseOptions = { ...baseOptions }
-
-    this.#breakpoints = sortedBreakpoints(breakpoints)
-
-    this.#setupQueries()
+    this.#replaceQueries(baseOptions, breakpoints)
   }
 
-  #setupQueries() {
-    for (const [minWidth] of this.#breakpoints) {
-      const mql = this.#view.matchMedia(`(min-width: ${minWidth}px)`)
-      const handler = () => this.#onChange?.()
-      mql.addEventListener('change', handler)
-      this.#queries.push({ mql, handler })
+  #replaceQueries(baseOptions, breakpoints) {
+    const base = { ...baseOptions }
+    const sorted = sortedBreakpoints(breakpoints)
+
+    // Keep the live layout subscribed until every replacement is ready.
+    const queries = []
+    try {
+      for (const [minWidth] of sorted) {
+        const mql = this.#view.matchMedia(`(min-width: ${minWidth}px)`)
+        const handler = () => this.#onChange?.()
+        queries.push({ mql, remove: listenMediaQuery(mql, handler) })
+      }
+    } catch (error) {
+      for (const { remove } of queries) remove()
+      throw error
     }
+
+    this.#clearQueries()
+    this.#baseOptions = base
+    this.#breakpoints = sorted
+    this.#queries = queries
   }
 
   #clearQueries() {
-    for (const { mql, handler } of this.#queries) {
-      mql.removeEventListener('change', handler)
-    }
+    for (const { remove } of this.#queries) remove()
     this.#queries = []
   }
 
@@ -92,10 +102,7 @@ export class BreakpointManager {
    * @param {import('./types').CarouselOptions} options
    */
   updateBase(options) {
-    this.#baseOptions = { ...options }
-    this.#clearQueries()
-    this.#breakpoints = sortedBreakpoints(options.breakpoints)
-    this.#setupQueries()
+    this.#replaceQueries(options, options.breakpoints)
   }
 
   /** Remove all matchMedia listeners. */

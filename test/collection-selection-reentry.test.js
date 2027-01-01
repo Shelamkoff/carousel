@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Carousel } from '../src/Carousel.js'
+import { createAutoScroll } from '../src/plugins/autoScroll.js'
 import { Element } from '../tests/fixture-element.js'
 
 const clock = { now: 0, next: 0, frames: new Map() }
@@ -246,4 +247,366 @@ test('continuous scrolling pauses on hover, resumes once and stops at both finit
   carousel.destroy()
   frame(500)
   assert.equal(scroll.isActive(), false)
+})
+
+test('breakpoints follow legacy MediaQueryList changes and detach on destroy', t => {
+  const matchMedia = window.matchMedia
+  t.after(() => { window.matchMedia = matchMedia })
+  const listeners = new Set()
+  const query = {
+    matches: false,
+    addListener(listener) { listeners.add(listener) },
+    removeListener(listener) { listeners.delete(listener) },
+  }
+  window.matchMedia = media => media === '(min-width: 300px)' ? query : matchMedia(media)
+  const { carousel } = createCarousel(t, { breakpoints: { 300: { gap: 10 } } })
+  query.matches = true
+  for (const listener of listeners) listener(query)
+  assert.equal(carousel.getNavigationGeometry().step, 410)
+  carousel.destroy()
+  assert.equal(listeners.size, 0)
+})
+
+test('auto scroll responds to legacy reduced motion changes until uninstall', t => {
+  const matchMedia = window.matchMedia
+  t.after(() => { window.matchMedia = matchMedia })
+  const listeners = new Set()
+  const query = {
+    matches: false,
+    addListener(listener) { listeners.add(listener) },
+    removeListener(listener) { listeners.delete(listener) },
+  }
+  window.matchMedia = media => media.includes('prefers-reduced-motion') ? query : matchMedia(media)
+  const scroll = createAutoScroll()
+  const { carousel } = createCarousel(t, { loop: true, plugins: [scroll] })
+  query.matches = true
+  for (const listener of listeners) listener(query)
+  assert.equal(scroll.getState().reducedMotion, true)
+  assert.equal(scroll.getState().running, false)
+  carousel.unuse(scroll.name)
+  // The core now owns one independent preference subscription for render
+  // snapshots. Uninstall still releases the playback controller's listener.
+  assert.equal(listeners.size, 1)
+  query.matches = false
+  for (const listener of listeners) listener(query)
+  assert.equal(carousel.getRenderState().reducedMotion, false)
+  assert.equal(scroll.getState().running, false)
+  assert.equal(scroll.getState().available, false)
+  carousel.destroy()
+  assert.equal(listeners.size, 0)
+})
+
+test('continuous scrolling ignores a pointer press already handled by slide content', t => {
+  const scroll = createAutoScroll({ pauseOnInteraction: true })
+  const { host } = createCarousel(t, { loop: true, plugins: [scroll] })
+  const viewport = host.querySelector('.carousel__viewport')
+  viewport.dispatchEvent({ type: 'pointerdown', pointerId: 1, button: 0, defaultPrevented: true })
+  assert.equal(scroll.getState().running, true)
+  viewport.dispatchEvent({ type: 'pointerdown', pointerId: 2, button: 0 })
+  assert.equal(scroll.isActive(), false)
+})
+
+test('a pending slide patch cannot overwrite the successor when a getter removes the target', t => {
+  const { carousel } = createCarousel(t)
+  const successor = carousel.getSlideElement(2)
+  const changes = []
+  carousel.on('slides:change', event => changes.push(event.type))
+
+  carousel.updateSlide(1, {
+    get content() {
+      carousel.removeSlide(1)
+      return 'Obsolete'
+    },
+  })
+
+  assert.deepEqual(carousel.getSlides().map(slide => slide.id), ['a', 'c'])
+  assert.equal(carousel.getSlideElement(), successor)
+  assert.deepEqual(changes, ['remove'])
+})
+
+test('a slide patch cannot supply a different id after validation', t => {
+  const { carousel } = createCarousel(t)
+  let reads = 0
+  carousel.updateSlide(1, {
+    get id() { return ++reads === 1 ? 'b' : 'c' },
+    thumb: 'new.jpg',
+  })
+  assert.deepEqual(carousel.getSlides().map(slide => slide.id), ['a', 'b', 'c'])
+  assert.equal(carousel.getSlide().thumb, 'new.jpg')
+  assert.equal(reads, 1)
+})
+
+test('slide updates preserve an id provided by a class accessor', t => {
+  class Card {
+    content = 'Card'
+    get id() { return 'card' }
+  }
+  const { carousel } = createCarousel(t, { startIndex: 0 }, [new Card()])
+  carousel.updateSlide(0, { thumb: 'after.jpg' })
+  assert.equal(carousel.getSlide().id, 'card')
+  assert.equal(carousel.getSlide().thumb, 'after.jpg')
+})
+
+test('navigation and slide updates work without Object.hasOwn and Array.at', t => {
+  const hasOwn = Object.getOwnPropertyDescriptor(Object, 'hasOwn')
+  const at = Object.getOwnPropertyDescriptor(Array.prototype, 'at')
+  try {
+    delete Object.hasOwn
+    delete Array.prototype.at
+    const { carousel } = createCarousel(t, {
+      geometry: {
+        name: 'cards',
+        measure: ({ slides }) => ({ slides: slides.map(({ index }) => ({ offset: index * 450, size: 400 })) }),
+      },
+    })
+    carousel.updateSlide(1, { thumb: 'after.jpg' })
+    assert.equal(carousel.getSlide().thumb, 'after.jpg')
+    assert.equal(carousel.getNavigationGeometry().indexToPosition(2), 900)
+  } finally {
+    Object.defineProperty(Object, 'hasOwn', hasOwn)
+    Object.defineProperty(Array.prototype, 'at', at)
+  }
+})
+
+test('slides:change describes the applied fields even if a getter deletes itself', t => {
+  const { carousel } = createCarousel(t)
+  let fields
+  carousel.on('slides:change', event => { fields = event.fields })
+  carousel.updateSlide(1, {
+    get content() { delete this.content; return 'Updated' },
+  })
+  assert.equal(carousel.getSlide().content, 'Updated')
+  assert.deepEqual(fields, ['content'])
+})
+
+test('metadata patches retain class-backed content and lazy state', t => {
+  class Card {
+    get content() { return 'Card' }
+    get lazy() { return true }
+    get thumb() { return 'card.jpg' }
+  }
+  const { carousel } = createCarousel(t, { startIndex: 0 }, [new Card()])
+  carousel.updateSlide(0, { meta: { title: 'Title' } })
+  assert.deepEqual(carousel.getSlide(), {
+    content: 'Card', lazy: true, thumb: 'card.jpg', meta: { title: 'Title' },
+  })
+})
+
+test('an explicit non-enumerable content patch still refreshes the renderer', t => {
+  let renders = 0
+  const content = () => { renders++; return new Element('span') }
+  const { carousel } = createCarousel(t, { startIndex: 0 }, [{ content }])
+  carousel.updateSlide(0, Object.defineProperty({}, 'content', { value: content }))
+  assert.equal(renders, 2)
+})
+
+test('all immediate transition families publish the final settled render snapshot', async t => {
+  const { createSurfaceCrossfade } = await import('../src/index.js')
+  for (const transition of ['slide', 'fade', 'stairs', createSurfaceCrossfade()]) {
+    const { carousel } = createCarousel(t, { transition, startIndex: 0 })
+    const frames = []
+    const events = []
+    carousel.on('render', state => frames.push([state.phase, state.transitionProgress, state.selectedIndex]))
+    carousel.on('transition:end', () => events.push('end'))
+    carousel.on('slide:change', () => events.push('change'))
+    carousel.on('motion:idle', () => events.push('idle'))
+    carousel.goTo(1)
+    await Promise.resolve()
+    assert.deepEqual(frames.at(-1), ['idle', null, 1], typeof transition === 'string' ? transition : transition.name)
+    assert.deepEqual(events, ['end', 'change', 'idle'])
+    assert.equal(carousel.getRenderState().phase, 'idle')
+    carousel.destroy()
+  }
+})
+
+test('cleanup errors identify their retired source rather than another current slide', t => {
+  const failingSlide = id => ({ id, content: () => ({
+    element: new Element('article'),
+    destroy() { throw new Error('Cleanup ' + id) },
+  }) })
+  const a = failingSlide('a')
+  const b = failingSlide('b')
+  const { carousel } = createCarousel(t, { startIndex: 0 }, [a, b])
+  const errors = []
+  const sources = []
+  carousel.on('slide:error', ({ index, error, slide, phase }) => {
+    sources.push(slide)
+    errors.push({ index, source: slide?.id, phase, message: error.message, current: carousel.getSlide(index)?.id })
+  })
+  // A is moved and replaced; B now occupies the retired wrapper's old index.
+  carousel.setSlides([b, { id: 'a', content: 'New A' }])
+  carousel.removeSlide(0)
+  assert.deepEqual(errors, [
+    { index: 0, source: 'a', phase: 'cleanup', message: 'Cleanup a', current: 'b' },
+    { index: 0, source: 'b', phase: 'cleanup', message: 'Cleanup b', current: 'a' },
+  ])
+  assert.equal(sources[0], a)
+  assert.equal(sources[1], b)
+
+  const broken = { id: 'broken', content() { throw new Error('Factory failed') } }
+  carousel.setSlides([broken])
+  assert.equal(sources[2], broken)
+  assert.deepEqual(errors[2], { index: 0, source: 'broken', phase: 'render', message: 'Factory failed', current: 'broken' })
+})
+
+for (const loop of [false, true]) {
+  test(`continuous scrolling preserves its fractional slide position across responsive breakpoint changes (loop=${loop})`, async t => {
+    const matchMedia = window.matchMedia
+    let matches = false
+    const listeners = new Set()
+    window.matchMedia = query => query === '(min-width: 600px)' ? {
+      get matches() { return matches },
+      addEventListener(_type, listener) { listeners.add(listener) },
+      removeEventListener(_type, listener) { listeners.delete(listener) },
+    } : matchMedia(query)
+    t.after(() => { window.matchMedia = matchMedia })
+
+    const scroll = createAutoScroll({ speed: 200, pauseOnHover: false, pauseOnFocus: false })
+    const { carousel } = createCarousel(t, { loop, slidesPerView: 1,
+      breakpoints: { 600: { slidesPerView: 2 } }, plugins: [scroll] },
+      ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, content: id })))
+    assert.equal(scroll.getState().running, true)
+    frame(100)
+    frame(100)
+    frame(100)
+    const before = carousel.getRenderState()
+    assert.equal(before.position, 460)
+    assert.equal(carousel.getNavigationGeometry().step, 400)
+
+    matches = true
+    for (const listener of [...listeners]) listener()
+    assert.equal(carousel.getNavigationGeometry().step, 200)
+    assert.ok(Math.abs(carousel.getRenderState().position - 230) < 1e-8,
+      'responsive rebuild must retain the 1.15 logical slide coordinate')
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(scroll.getState().running, true)
+    frame(100)
+    assert.ok(Math.abs(carousel.getRenderState().position - 250) < 1e-8)
+
+    matches = false
+    for (const listener of [...listeners]) listener()
+    assert.equal(carousel.getNavigationGeometry().step, 400)
+    assert.ok(Math.abs(carousel.getRenderState().position - 500) < 1e-8)
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(scroll.getState().running, true)
+  })
+}
+
+test('core option updates merge one accessor snapshot into the current selection and configuration', t => {
+  const { carousel, host } = createCarousel(t)
+  const target = carousel.getSlideElement(2)
+  let reads = 0
+  carousel.update({
+    get gap() {
+      reads++
+      carousel.update({ ariaLabel: 'Updated gallery' })
+      carousel.goTo(2)
+      return 24
+    },
+  })
+  assert.equal(reads, 1)
+  assert.equal(carousel.getIndex(), 2)
+  assert.equal(carousel.getSlideElement(), target)
+  assert.equal(host.querySelector('.carousel').getAttribute('aria-label'), 'Updated gallery')
+  assert.equal(carousel.getRenderState().step, 424)
+})
+
+test('breakpoint patch accessors are captured once before reading current base options', t => {
+  const { carousel, host } = createCarousel(t)
+  let mapReads = 0, fieldReads = 0
+  carousel.update({
+    get breakpoints() {
+      mapReads++
+      return {
+        600: {
+          get gap() {
+            fieldReads++
+            carousel.update({ ariaLabel: 'Responsive gallery' })
+            carousel.goTo(2)
+            return 15
+          },
+        },
+      }
+    },
+  })
+  assert.equal(mapReads, 1)
+  assert.equal(fieldReads, 1)
+  assert.equal(carousel.getIndex(), 2)
+  assert.equal(host.querySelector('.carousel').getAttribute('aria-label'), 'Responsive gallery')
+})
+
+test('an option getter may dispose its carousel without reviving the outer update', t => {
+  const { carousel, host } = createCarousel(t)
+  let destroyed = 0
+  carousel.on('destroy', () => destroyed++)
+  carousel.update({
+    get breakpoints() { carousel.destroy(); return { 600: { gap: 10 } } },
+  })
+  assert.equal(destroyed, 1)
+  assert.equal(carousel.getRenderState(), null)
+  assert.equal(host.children.length, 0)
+})
+
+test('option snapshot failures leave nested successful updates intact and retain breakpoint validation', t => {
+  const { carousel, host } = createCarousel(t)
+  const failure = new Error('option read failed')
+  assert.throws(() => carousel.update({
+    get gap() { carousel.goTo(2); carousel.update({ ariaLabel: 'Nested label' }); return 24 },
+    get slidesPerView() { throw failure },
+  }), error => error === failure)
+  assert.equal(carousel.getIndex(), 2)
+  assert.equal(host.querySelector('.carousel').getAttribute('aria-label'), 'Nested label')
+  assert.equal(carousel.getRenderState().step, 400)
+  const forbidden = Object.defineProperty({}, 'plugins', { value: [] })
+  for (const breakpoints of [null, [], { 1: null }, { 1: [] }, { 1: forbidden }, { '-1': {} }]) {
+    assert.throws(() => carousel.update({ breakpoints }))
+    assert.equal(carousel.getIndex(), 2)
+    assert.equal(carousel.getRenderState().step, 400)
+  }
+  carousel.update({ gap: 12, breakpoints: { 600: { gap: 25 } } })
+  carousel.update({ ariaLabel: 'Base label' })
+  assert.equal(carousel.getRenderState().step, 412)
+  carousel.update({ breakpoints: undefined })
+  assert.equal(carousel.getRenderState().step, 412)
+})
+
+test('transition setup accessor failures report once and settle without locking navigation', t => {
+  for (const kind of ['cover', 'surfaces']) for (const stage of ['lookup', 'construction']) {
+    let armed = false, reads = 0
+    const failure = new Error(kind + ':' + stage)
+    const create = () => ({ render() {} })
+    const definition = {
+      kind,
+      get name() {
+        if (armed && stage === 'construction' && ++reads === 3) throw failure
+        return 'setup-' + kind
+      },
+      get [kind === 'cover' ? 'create' : 'createSurfaces']() {
+        if (armed && stage === 'lookup') throw failure
+        return create
+      },
+    }
+    const { carousel, host } = createCarousel(t, { transition: definition, transitionDuration: 100, loop: true })
+    const events = []
+    carousel.on('transition:error', ({ name, error }) => events.push(['error', name, error]))
+    carousel.on('transition:end', ({ index }) => events.push(['end', index]))
+    carousel.on('slide:change', ({ index }) => events.push(['change', index]))
+    armed = true
+    assert.doesNotThrow(() => carousel.next())
+    assert.equal(carousel.getIndex(), 2)
+    assert.deepEqual(events, [['error', 'setup-' + kind, failure], ['end', 2], ['change', 2]])
+    assert.equal(carousel.getRenderState().phase, 'idle')
+    assert.equal(host.querySelector('.carousel__transition'), null)
+    armed = false
+    // This small DOM fixture normally uses global document as its fallback;
+    // a real surface owner receives its viewport's document explicitly.
+    host.querySelector('.carousel__viewport').ownerDocument = globalThis.document
+    carousel.next()
+    frame(150)
+    assert.equal(carousel.getIndex(), 0)
+    assert.deepEqual(events.slice(3), [['end', 0], ['change', 0]])
+    carousel.destroy()
+  }
 })

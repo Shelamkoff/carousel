@@ -712,3 +712,122 @@ test('built-in navigation installs and rebuilds without any string HTML sink', (
     else globalThis.document = originalDocument
   }
 })
+
+test('destroy during initial lazy preload leaves no subscriptions on the old carousel', () => {
+  const plugin = createLazyLoad({ preload: 0 })
+  let disconnected = 0, subscriptions = 0
+  class Observer {
+    observe() {}
+    disconnect() { disconnected++ }
+  }
+  const slide = { dataset: { index: '0' }, classList: { add() {} } }
+  const context = eventContext({
+    getViewport: () => ({ ownerDocument: { defaultView: { IntersectionObserver: Observer } } }),
+    getSlideCount: () => 1,
+    getIndex: () => 0,
+    isLoop: () => false,
+    getSlideElements: () => [slide],
+    getSlides: () => [{ lazy: true }],
+    getSlide: () => ({ lazy: true }),
+    getSlideElement: () => slide,
+    renderSlide: () => true,
+    on() { subscriptions++; return () => { subscriptions-- } },
+    emit(type) { if (type === 'slide:lazyload') plugin.destroy() },
+  })
+  try {
+    plugin.install(context)
+    assert.equal(disconnected, 1)
+    assert.equal(subscriptions, 0)
+  } finally { plugin.destroy() }
+})
+
+test('synchronous observation stops iterating if the first lazy slide destroys its installation', () => {
+  const plugin = createLazyLoad({ preload: 0 })
+  const slides = [0, 1].map(index => ({ dataset: { index: String(index) }, classList: { add() {} } }))
+  const observed = []
+  let destroyed = false
+  class Observer {
+    constructor(callback) { this.callback = callback }
+    observe(target) { observed.push(target); this.callback([{ target, isIntersecting: true }]) }
+    disconnect() {}
+  }
+  const context = eventContext({
+    getViewport: () => ({ ownerDocument: { defaultView: { IntersectionObserver: Observer } } }),
+    getSlideCount: () => 2, getIndex: () => 0, isLoop: () => false,
+    getSlides: () => slides.map(() => ({ lazy: true })), getSlide: () => ({ lazy: true }),
+    getSlideElements: () => slides, getSlideElement: index => slides[index],
+    renderSlide: () => true,
+    on() {
+      assert.equal(destroyed, false, 'listener registered after destroy')
+      return () => {}
+    },
+    emit(type) {
+      if (type !== 'slide:lazyload') return
+      destroyed = true
+      plugin.destroy()
+    },
+  })
+  plugin.install(context)
+  assert.deepEqual(observed, [slides[0]])
+})
+
+test('only losing the active viewport capture interrupts a swipe', () => {
+  const eventWindow = element()
+  const viewport = element()
+  viewport.ownerDocument = { defaultView: eventWindow }
+  viewport.setPointerCapture = () => {}
+  viewport.releasePointerCapture = () => {}
+  const plugin = createSwipe()
+  const moves = []
+  const context = navigationContext(viewport, {
+    stopAnimation() {},
+    setPositionDrag(position) { moves.push(position) },
+    snapBack(index) { moves.push(['snap', index]) },
+    goToAfterDrag(index) { moves.push(['go', index]) },
+  })
+  const drag = () => {
+    viewport.dispatch({ type: 'pointerdown', pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientX: 100, clientY: 0 })
+    eventWindow.dispatch({ type: 'pointermove', pointerId: 7, clientX: 40, clientY: 0, preventDefault() {} })
+  }
+  const up = () => eventWindow.dispatch({ type: 'pointerup', pointerId: 7, clientX: 40, clientY: 0 })
+  try {
+    plugin.install(context)
+    drag()
+    viewport.dispatch({ type: 'lostpointercapture', pointerId: 4 })
+    viewport.dispatch({ type: 'lostpointercapture', pointerId: 7, target: element() })
+    assert.deepEqual(moves, [60])
+    viewport.dispatch({ type: 'lostpointercapture', pointerId: 7 })
+    up()
+    assert.deepEqual(moves, [60, ['snap', 0]])
+    drag()
+    up()
+    assert.deepEqual(moves, [60, ['snap', 0], 60, ['go', 1]])
+  } finally { plugin.destroy() }
+})
+
+test('destroy during lazy observation clears a registration completed by a synchronous polyfill', () => {
+  const plugin = createLazyLoad({ preload: 0 })
+  const slide = { dataset: { index: '0' }, classList: { add() {} } }
+  const registered = new Set()
+  class Observer {
+    constructor(callback) { this.callback = callback }
+    observe(target) {
+      this.callback([{ target, isIntersecting: true }])
+      registered.add(target)
+    }
+    disconnect() { registered.clear() }
+  }
+  const context = eventContext({
+    getViewport: () => ({ ownerDocument: { defaultView: { IntersectionObserver: Observer } } }),
+    getSlides: () => [{ lazy: true }],
+    getSlide: () => ({ lazy: true }),
+    getSlideElements: () => [slide],
+    getSlideElement: () => slide,
+    renderSlide: () => true,
+    emit(type) { if (type === 'slide:lazyload') plugin.destroy() },
+  })
+  try {
+    plugin.install(context)
+    assert.equal(registered.size, 0)
+  } finally { plugin.destroy() }
+})

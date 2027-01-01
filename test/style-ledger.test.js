@@ -57,3 +57,21 @@ test('application writes remain the baseline across owner updates, removal and r
   assert.equal(node.style.getPropertyValue('transform'), 'rotate(20deg)', 'teardown preserves later application writes')
   assert.equal(node.style.getPropertyPriority('transform'), 'important')
 })
+
+test('successive effect teardown preserves an application style until an effect renders again', () => {
+  for (const order of [[2, 0, 1], [0, 2, 1]]) {
+    const node = element()
+    const owners = Array.from({ length: 3 }, () => new StyleLedger())
+    owners.forEach((owner, index) => owner.set(node, 'opacity', String((index + 1) / 5)))
+    node.style.setProperty('opacity', '.9', 'important')
+    for (const index of order) {
+      owners[index].clear()
+      assert.equal(node.style.getPropertyValue('opacity'), '.9')
+      assert.equal(node.style.getPropertyPriority('opacity'), 'important')
+    }
+    owners[0].set(node, 'opacity', '.3')
+    assert.equal(node.style.getPropertyValue('opacity'), '.3')
+    owners[0].clear()
+    assert.equal(node.style.getPropertyValue('opacity'), '.9')
+  }
+})

@@ -246,3 +246,146 @@ test('nested galleries keep parallax styles, wrappers, keyboard and pointer owne
   })
   expect(preserved).toBe(true)
 })
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const orientation of ['horizontal', 'vertical']) {
+    test('native swipe follows the pointer inside a scaled viewport (' + entry + ', ' + orientation + ')', async ({ page }) => {
+      await page.goto('/tests/browser/lifecycle.html')
+      await expect(page.locator('body')).toHaveAttribute('data-status', 'pass')
+      for (const [sx, sy, loop] of [[1, 1, false], [1.5, .75, false], [.75, 1.5, true]]) {
+        const before = await page.evaluate(async ({ entry, orientation, sx, sy, loop }) => {
+          const { Carousel, createSwipe } = await import(entry)
+          const host = document.createElement('div')
+          host.id = 'scaled-swipe'
+          host.style.cssText = 'position:fixed;left:60px;top:50px;width:320px;transform-origin:top left;'
+            + 'transform:scale(' + sx + ',' + sy + ')'
+          document.body.append(host)
+          const carousel = new Carousel(host, Array.from({ length: 5 }, (_, i) => ({
+            content: '<div style="height:180px;background:#d8e6ff">Card ' + i + '</div>',
+          })), { orientation, viewportHeight: 280, transitionDuration: 0, loop,
+            startIndex: 1, plugins: [createSwipe({ mouse: true })] })
+          window.__scaledSwipe = { carousel, host }
+          const viewport = host.querySelector('.carousel__viewport').getBoundingClientRect()
+          const slide = carousel.getSlideElement(1).getBoundingClientRect()
+          return { x: viewport.left + viewport.width * .7, y: viewport.top + viewport.height * .7,
+            position: carousel.getRenderState().position,
+            edge: orientation === 'horizontal' ? slide.left : slide.top }
+        }, { entry, orientation, sx, sy, loop })
+        const vertical = orientation === 'vertical'
+        const visualDelta = 80 * (vertical ? sy : sx)
+        await page.mouse.move(before.x, before.y)
+        await page.mouse.down()
+        await page.mouse.move(before.x - (vertical ? 0 : visualDelta),
+          before.y - (vertical ? visualDelta : 0), { steps: 4 })
+        const during = await page.evaluate(orientation => {
+          const { carousel } = window.__scaledSwipe
+          const slide = carousel.getSlideElement(1).getBoundingClientRect()
+          return { position: carousel.getRenderState().position,
+            edge: orientation === 'horizontal' ? slide.left : slide.top }
+        }, orientation)
+        await page.mouse.up()
+        const after = await page.evaluate(() => window.__scaledSwipe.carousel.getIndex())
+        expect(during.position - before.position).toBeCloseTo(80, 2)
+        expect(before.edge - during.edge).toBeCloseTo(visualDelta, 2)
+        expect(after).toBe(2)
+        await page.evaluate(() => window.__scaledSwipe.carousel.goTo(1))
+        // Threshold remains a client-pixel gesture policy, including when
+        // 45 visual pixels correspond to more than 50 layout pixels.
+        await page.mouse.move(before.x, before.y)
+        await page.mouse.down()
+        await page.mouse.move(before.x - (vertical ? 0 : 45), before.y - (vertical ? 45 : 0), { steps: 4 })
+        await page.mouse.up()
+        const snapped = await page.evaluate(() => {
+          const { carousel, host } = window.__scaledSwipe
+          const index = carousel.getIndex()
+          const position = carousel.getRenderState().position
+          carousel.destroy(); host.remove()
+          return { index, position }
+        })
+        expect(snapped.index).toBe(1)
+        expect(snapped.position).toBeCloseTo(before.position, 2)
+      }
+    })
+  }
+}
+
+for (const entry of ['/src/index.js', '/dist/src/index.js']) {
+  for (const mode of ['swipe', 'autoplay', 'autoscroll']) {
+    test('native pen tip release ends ' + mode + ' ownership during a barrel chord (' + entry + ')', async ({ page }) => {
+      await page.goto('/tests/browser/lifecycle.html')
+      await expect(page.locator('body')).toHaveAttribute('data-status', 'pass')
+      const box = await page.evaluate(async ({ entry, mode }) => {
+        const { Carousel, createSwipe, createAutoplay, createAutoScroll } = await import(entry)
+        const host = document.createElement('div')
+        host.style.cssText = 'position:fixed;left:60px;top:50px;width:320px'
+        document.body.append(host)
+        const options = { pauseOnInteraction: false, pauseOnHover: false, pauseOnFocus: false }
+        const player = mode === 'autoplay' ? createAutoplay({ ...options, interval: 10000 })
+          : mode === 'autoscroll' ? createAutoScroll({ ...options, speed: 40 }) : null
+        const carousel = new Carousel(host, Array.from({ length: 5 }, (_, i) => ({
+          content: '<div style="height:180px;background:#d8e6ff">Card ' + i + '</div>',
+        })), { loop: true, startIndex: 1, transitionDuration: 0,
+          plugins: [player ?? createSwipe()] })
+        const viewport = host.querySelector('.carousel__viewport')
+        viewport.addEventListener('contextmenu', event => event.preventDefault())
+        const events = []
+        for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+          viewport.addEventListener(type, event => {
+            if (event.pointerType === 'pen') events.push([event.type, event.buttons, event.isTrusted])
+          })
+        }
+        window.__penCarousel = { carousel, player, host, events }
+        const rect = viewport.getBoundingClientRect()
+        return { x: rect.left + rect.width * .7, y: rect.top + rect.height / 2,
+          position: carousel.getRenderState().position }
+      }, { entry, mode })
+      if (mode !== 'swipe') await page.waitForFunction(() => window.__penCarousel.player.getState().running)
+      const session = await page.context().newCDPSession(page)
+      const send = (type, dx, button, buttons) => session.send('Input.dispatchMouseEvent', {
+        type, x: box.x + dx, y: box.y, button, buttons, pointerType: 'pen', force: buttons & 1 ? .6 : 0,
+      })
+      const read = () => page.evaluate(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const { carousel, player, events } = window.__penCarousel
+        const state = carousel.getRenderState()
+        return { index: carousel.getIndex(), phase: state.phase, position: state.position,
+          playback: player?.getState(), events }
+      })
+      try {
+        await send('mousePressed', 0, 'left', 1)
+        await send('mouseMoved', -30, 'none', 1)
+        await send('mousePressed', -30, 'right', 3)
+        await send('mouseMoved', -40, 'none', 3)
+        const contact = await read()
+        if (mode === 'swipe') {
+          expect(contact.phase).toBe('drag')
+          expect(contact.position).toBeCloseTo(box.position + 40, 2)
+        } else expect(contact.playback).toMatchObject({ active: true, paused: true, running: false })
+
+        await send('mouseReleased', -40, 'left', 2)
+        await send('mouseMoved', -80, 'none', 2)
+        const released = await read()
+        expect(released.events.some(([type, buttons, trusted]) => type === 'pointermove' && buttons === 2 && trusted)).toBe(true)
+        if (mode === 'swipe') {
+          expect(released.phase).toBe('idle')
+          expect(released.position).toBeCloseTo(box.position, 2)
+          expect(released.index).toBe(1)
+        } else expect(released.playback).toMatchObject({ active: true, paused: false, running: true })
+
+        await send('mouseReleased', -80, 'right', 0)
+        if (mode === 'swipe') {
+          await send('mousePressed', -80, 'left', 1)
+          await send('mouseMoved', -140, 'none', 1)
+          await send('mouseReleased', -140, 'left', 0)
+          expect((await read()).index).toBe(2)
+        }
+      } finally {
+        await session.detach()
+        await page.evaluate(() => {
+          const { carousel, host } = window.__penCarousel
+          carousel.destroy(); host.remove()
+        })
+      }
+    })
+  }
+}
