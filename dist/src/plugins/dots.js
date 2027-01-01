@@ -5,6 +5,7 @@ import { getLastSlideIndex } from '../navigation.js'
  *
  * @param {object} [options]
  * @param {boolean} [options.clickable=true]
+ * @param {string} [options.pageLabel='Go to page'] Accessible button label before the page number.
  * @returns {import('../types').CarouselPlugin}
  */
 export function createDots(options = {}) {
@@ -16,6 +17,10 @@ export function createDots(options = {}) {
   let dotEls = []
 
   const clickable = options.clickable ?? true
+  const { pageLabel = 'Go to page' } = options
+  if (typeof pageLabel !== 'string' || !pageLabel.trim()) {
+    throw new TypeError('Carousel page label must be a non-empty string')
+  }
   if (typeof clickable !== 'boolean') throw new TypeError('Carousel dots clickable must be a boolean')
 
   function getTargets() {
@@ -64,18 +69,19 @@ export function createDots(options = {}) {
     if (!container || !ctx) return
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
+    const root = container.getRootNode?.() ?? document
+    const focusedPage = dotEls.indexOf(root.activeElement)
     container.replaceChildren()
     dotEls = []
 
     const targets = getTargets()
-
     for (let i = 0; i < targets.length; i++) {
       const dot = document.createElement(clickable ? 'button' : 'span')
       dot.className = 'carousel__dot'
 
       if (clickable) {
         dot.type = 'button'
-        dot.setAttribute('aria-label', `Go to page ${i + 1}`)
+        dot.setAttribute('aria-label', `${pageLabel.trim()} ${i + 1}`)
         dot.addEventListener('click', () => {
           if (ctx === owner && dotEls[i] === dot) owner.goTo(targets[i])
         })
@@ -89,6 +95,11 @@ export function createDots(options = {}) {
     }
 
     updateActive()
+    // Rebuilding retires old listeners. Restore keyboard navigation on the
+    // same page (or the last remaining page) unless focus has moved elsewhere.
+    if (focusedPage >= 0 && (!root.activeElement || root.activeElement === document.body)) {
+      dotEls[Math.min(focusedPage, dotEls.length - 1)]?.focus({ preventScroll: true })
+    }
   }
 
   function updateActive() {

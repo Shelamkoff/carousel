@@ -1,3 +1,10 @@
+function sortedBreakpoints(breakpoints) {
+  return Object.entries(breakpoints ?? {})
+    .map(([key, options]) => [Number(key), options])
+    .filter(([width]) => Number.isFinite(width) && width >= 0)
+    .sort(([a], [b]) => a - b)
+}
+
 /**
  * Manages responsive configuration overrides using window.matchMedia.
  * Single Responsibility: breakpoint detection and options merging.
@@ -27,12 +34,7 @@ export class BreakpointManager {
     this.#view = view
     this.#baseOptions = { ...baseOptions }
 
-    this.#breakpoints = breakpoints
-      ? Object.entries(breakpoints)
-          .map(([k, v]) => [Number(k), v])
-          .filter(([minWidth]) => Number.isFinite(minWidth) && minWidth >= 0)
-          .sort((a, b) => /** @type {number} */ (a[0]) - /** @type {number} */ (b[0]))
-      : []
+    this.#breakpoints = sortedBreakpoints(breakpoints)
 
     this.#setupQueries()
   }
@@ -92,12 +94,7 @@ export class BreakpointManager {
   updateBase(options) {
     this.#baseOptions = { ...options }
     this.#clearQueries()
-    this.#breakpoints = options.breakpoints
-      ? Object.entries(options.breakpoints)
-          .map(([k, v]) => [Number(k), v])
-          .filter(([minWidth]) => Number.isFinite(minWidth) && minWidth >= 0)
-          .sort((a, b) => /** @type {number} */ (a[0]) - /** @type {number} */ (b[0]))
-      : []
+    this.#breakpoints = sortedBreakpoints(options.breakpoints)
     this.#setupQueries()
   }
 

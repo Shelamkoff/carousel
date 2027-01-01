@@ -125,7 +125,10 @@ export function createAutoplay(options = {}) {
   }
 
   function syncTransition(owner) {
-    transitioning = owner.getRenderState()?.phase === 'animation'
+    // A native release can run this check before swipe starts snapping back.
+    // The index during drag is provisional, even at the last finite slide.
+    const phase = owner.getRenderState()?.phase
+    transitioning = phase === 'animation' || phase === 'drag'
   }
 
   function stop() {
@@ -237,8 +240,7 @@ export function createAutoplay(options = {}) {
         if (pauseOnInteraction) stop()
         else suspendOrResume()
       })
-      const releasePointer = event => {
-        if (!heldPointers.delete(event.pointerId)) return
+      const reconcileRelease = () => {
         if (typeof context.getRenderState !== 'function') {
           suspendOrResume()
           return
@@ -251,6 +253,15 @@ export function createAutoplay(options = {}) {
           suspendOrResume()
         })
       }
+      const releasePointer = event => {
+        if (heldPointers.delete(event.pointerId)) reconcileRelease()
+      }
+      // A pointer released outside an unfocused window may never send up/cancel.
+      listen(eventWindow, 'blur', () => {
+        if (!heldPointers.size) return
+        heldPointers.clear()
+        reconcileRelease()
+      })
       listen(eventWindow, 'pointerup', releasePointer)
       listen(eventWindow, 'pointercancel', releasePointer)
 
@@ -280,6 +291,20 @@ export function createAutoplay(options = {}) {
           lastIndex = context.getIndex()
           lastCount = context.getSlideCount()
           suspendOrResume()
+        }),
+        context.on('slides:change', change => {
+          // A rebuild can replace what the reader sees without changing
+          // either the selected index or the slide count reported by resize.
+          const replaced = change.type === 'set' || change.type === 'move'
+          const updated = change.type === 'update' && change.fields?.includes('content')
+            && change.updated?.includes(context.getIndex())
+          const refreshed = change.type === 'refresh'
+            && (!change.updated || change.updated.includes(context.getIndex()))
+          if ((!replaced && !updated && !refreshed) || readRemaining() === interval) return
+          cancelTimer(false)
+          remaining = interval
+          schedule()
+          publish()
         }),
         context.on('resize', () => {
           // Resizing/rebuilding may cancel the transition. A pure size change

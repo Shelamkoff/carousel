@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { openFixturePage } from './fixture-page.js'
 
 const transitions = [
   'stairs', 'stairs-horizontal', 'pixel', 'curtain',
@@ -51,14 +52,7 @@ async function mount(page, transition, options = {}) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route('**/__transitions__', route => route.fulfill({
-    contentType: 'text/html',
-    body: `<!doctype html><html><head>
-      <link rel="stylesheet" href="/styles/carousel.css">
-      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
-      </head><body></body></html>`,
-  }))
-  await page.goto('/__transitions__')
+  await openFixturePage(page, '/__transitions__')
 })
 
 test.afterEach(async ({ page }) => {

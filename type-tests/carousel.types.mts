@@ -34,7 +34,7 @@ const options: CarouselOptions = {
   breakpoints: { 600: { gap: 12, slidesPerView: 2, ariaLabel: 'Image gallery' } },
   plugins: [
     createArrows(),
-    createDots(),
+    createDots({ pageLabel: 'Page' }),
     createKeyboard({ scope: 'container' }),
     createSwipe({ mouse: true }),
     createLazyLoad(),

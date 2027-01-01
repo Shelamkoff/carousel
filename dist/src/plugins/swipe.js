@@ -219,10 +219,13 @@ export function createSwipe(options = {}) {
         context.goToAfterDrag(targetIdx, startIndex, pageScroll ? direction : undefined, startPosition)
       }
 
-      onCancel = e => {
-        if (!dragging || e.pointerId !== cachedPointerId) return
+      const cancelSwipe = () => {
+        if (!dragging) return
         cancelDrag()
         context.snapBack(startIndex)
+      }
+      onCancel = e => {
+        if (e.pointerId === cachedPointerId) cancelSwipe()
       }
 
       // AbortController: all listeners cleaned up on signal abort (destroy or DOM removal)
@@ -235,6 +238,7 @@ export function createSwipe(options = {}) {
       eventWindow.addEventListener('pointermove', onMove, { signal })
       eventWindow.addEventListener('pointerup', onUp, { signal })
       eventWindow.addEventListener('pointercancel', onCancel, { signal })
+      eventWindow.addEventListener('blur', cancelSwipe, { signal })
 
       previousTouchAction = viewport.style.touchAction
       const updateTouchAction = () => {
@@ -261,6 +265,9 @@ export function createSwipe(options = {}) {
     },
 
     destroy() {
+      const owner = ctx
+      const frame = dragging && trackMoved ? owner?.getRenderState?.() : null
+      const origin = startIndex
       cancelDrag()
       resizeUnsub?.()
       resizeUnsub = null
@@ -278,6 +285,9 @@ export function createSwipe(options = {}) {
       onClick = null
       suppressClick = false
       ctx = null
+      // Releasing capture can start a different motion. Only settle our
+      // outstanding drag, and do so after the old listeners are gone.
+      if (frame?.phase === 'drag' && owner.getRenderState() === frame) owner.snapBack(origin)
     },
   }
 }

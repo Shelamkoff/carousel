@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { openFixturePage } from './fixture-page.js'
 
 for (const loop of [false, true]) for (const mounted of [false, true]) {
   test(`auto-height media resizes without browser errors (${mounted ? 'mounted' : 'detached'} construction, loop ${loop})`, async ({ page }) => {
@@ -9,14 +10,7 @@ for (const loop of [false, true]) for (const mounted of [false, true]) {
       window.addEventListener('error', event => window.resizeErrors.push(event.message))
       window.addEventListener('unhandledrejection', event => window.resizeErrors.push(String(event.reason)))
     })
-    await page.route('**/__auto_height__', route => route.fulfill({
-      contentType: 'text/html',
-      body: `<!doctype html><html><head>
-        <link rel="stylesheet" href="/styles/carousel.css">
-        <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
-        </head><body></body></html>`,
-    }))
-    await page.goto('/__auto_height__')
+    await openFixturePage(page, '/__auto_height__')
     const result = await page.evaluate(async ({ mounted, loop }) => {
       const { Carousel } = await import('/src/index.js')
       const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwKZz9HwAEvQJYppltbwAAAABJRU5ErkJggg=='

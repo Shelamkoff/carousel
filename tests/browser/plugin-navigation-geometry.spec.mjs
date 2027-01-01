@@ -32,6 +32,59 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
+for (const control of ['dot', 'thumb']) {
+  test(control + ' retains keyboard focus and its target after a container resize', async ({ page }) => {
+    await page.evaluate(() => {
+      const { Carousel, createDots, createThumbnails } = window.carouselApi
+      const host = window.makeHost(720)
+      window.host = host
+      window.instance = new Carousel(host, window.slidesFor([240, 240, 240]), {
+        transitionDuration: 0, plugins: [createDots(), createThumbnails()],
+      })
+    })
+    const button = page.locator('.carousel__' + control).nth(1)
+    await button.focus()
+    await page.evaluate(() => new Promise(resolve => {
+      const off = window.instance.on('resize', () => {
+        off()
+        requestAnimationFrame(() => resolve())
+      })
+      window.host.style.width = '680px'
+    }))
+    expect(await button.evaluate(el => document.activeElement === el)).toBe(true)
+    await page.keyboard.press('Enter')
+    await expect(button).toHaveAttribute('aria-current', 'page')
+    expect(await page.evaluate(() => window.instance.getIndex())).toBe(1)
+    await page.evaluate(() => window.instance.destroy())
+  })
+}
+
+for (const withId of [false, true]) {
+  test(`thumbnail focus follows a moved slide ${withId ? 'with' : 'without'} an ID`, async ({ page }) => {
+    await page.evaluate(withId => {
+      const { Carousel, createThumbnails } = window.carouselApi
+      const slides = ['A', 'B', 'C'].map(name => ({
+        ...(withId ? { id: name } : {}),
+        content: `<article>${name}</article>`, meta: { name },
+      }))
+      window.instance = new Carousel(window.makeHost(720), slides, {
+        transitionDuration: 0, plugins: [createThumbnails()],
+      })
+    }, withId)
+    const selected = () => page.evaluate(() => window.instance.getSlide().meta.name)
+    await page.locator('.carousel__thumb').nth(1).focus()
+    await page.keyboard.press('Enter')
+    expect(await selected()).toBe('B')
+    await page.evaluate(() => window.instance.goTo(0))
+    expect(await selected()).toBe('A')
+    await page.evaluate(() => window.instance.moveSlide(1, 0))
+    await page.keyboard.press('Enter')
+    expect(await selected()).toBe('B')
+    await expect(page.locator('.carousel__thumb').first()).toBeFocused()
+    await page.evaluate(() => window.instance.destroy())
+  })
+}
+
 test('arrows, dots, autoplay and controls share custom physical page targets and bounds', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { Carousel, createArrows, createDots, createAutoplay, createControls } = window.carouselApi

@@ -42,19 +42,24 @@ export class SlideManager {
       throw new TypeError('Carousel: slide patch must be an object')
     }
     const previous = this.#slides[index]
-    if (Object.hasOwn(patch, 'id') && patch.id !== previous.id) {
+    const key = this.#keys[index]
+    const next = { ...previous, ...patch }
+    if (next.id !== previous.id) {
       throw new TypeError('Carousel: a slide id cannot be changed by updateSlide')
     }
-    const next = { ...previous, ...patch }
     validateSlide(next)
-    this.#slides[index] = next
-    return {
+    const result = {
       previous, slide: next,
       contentChanged: Object.hasOwn(patch, 'content'),
       lazyChanged: !!previous.lazy !== !!next.lazy,
       metadataChanged: previous.meta !== next.meta,
       thumbChanged: previous.thumb !== next.thumb,
     }
+    if (this.#keys[index] !== key || this.#slides[index] !== previous) {
+      throw new Error('Carousel: updateSlide target changed during patch evaluation')
+    }
+    this.#slides[index] = next
+    return result
   }
 
   moveSlide(from, to) {

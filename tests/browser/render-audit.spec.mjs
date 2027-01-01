@@ -1,14 +1,8 @@
 import { test, expect } from '@playwright/test'
+import { openFixturePage } from './fixture-page.js'
 
 test.beforeEach(async ({ page }) => {
-  await page.route('**/__render_audit__', route => route.fulfill({
-    contentType: 'text/html',
-    body: `<!doctype html><html><head>
-      <link rel="stylesheet" href="/styles/carousel.css">
-      <script type="importmap">{"imports":{"@shelamkoff/event-bus":"/demo-assets/event-bus/index.js"}}</script>
-      </head><body></body></html>`,
-  }))
-  await page.goto('/__render_audit__')
+  await openFixturePage(page, '/__render_audit__')
 })
 
 for (const lazy of [false, true]) {

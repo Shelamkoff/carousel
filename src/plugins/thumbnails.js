@@ -13,6 +13,7 @@ export function createThumbnails(options = {}) {
   let container = null
   /** @type {HTMLElement[]} */
   let thumbEls = []
+  let slideKeys = []
   let thumbImages = []
   let thumbSources = []
 
@@ -61,12 +62,23 @@ export function createThumbnails(options = {}) {
     if (!container || !ctx) return
     const owner = ctx
     const document = container.ownerDocument ?? globalThis.document
+    const slides = ctx.getSlides()
+    // Original wrappers follow collection keys, including distinct occurrences
+    // of an anonymous slide and immutable updates to its thumbnail.
+    const slideKey = (slide, i) => slide.id ?? owner.getSlideElement?.(i) ?? slide
+    if (slides.length === slideKeys.length && slides.every((slide, i) => slideKey(slide, i) === slideKeys[i])) {
+      slides.forEach((slide, i) => updateThumb(i, slide))
+      updateActive()
+      return
+    }
+
+    const root = container.getRootNode?.() ?? document
+    const focusedKey = slideKeys[thumbEls.indexOf(root.activeElement)]
     container.replaceChildren()
     thumbEls = []
     thumbImages = []
     thumbSources = []
-
-    const slides = ctx.getSlides()
+    slideKeys = slides.map(slideKey)
     for (let i = 0; i < slides.length; i++) {
       const thumb = document.createElement('button')
       thumb.className = 'carousel__thumb'
@@ -84,6 +96,10 @@ export function createThumbnails(options = {}) {
     }
 
     updateActive()
+    if (focusedKey !== undefined && (!root.activeElement || root.activeElement === document.body)) {
+      const index = slideKeys.indexOf(focusedKey)
+      if (index >= 0) thumbEls[index].focus({ preventScroll: true })
+    }
   }
 
   function updateActive() {
@@ -129,6 +145,7 @@ export function createThumbnails(options = {}) {
       root?.classList.remove('carousel--thumbs-left', 'carousel--thumbs-right')
       container = null
       thumbEls = []
+      slideKeys = []
       thumbImages = []
       thumbSources = []
       ctx = null

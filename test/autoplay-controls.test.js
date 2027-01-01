@@ -272,6 +272,44 @@ test('autoplay shares an exact deadline with progress, preserves stop/start and 
   assert.equal(autoplay.getState().remaining, 1000)
 })
 
+test('a same-size collection and new active content get a full autoplay interval', t => {
+  const env = environment(t)
+  const autoplay = env.install(createAutoplay({ interval: 1000 }))
+  const change = (type, fields) => {
+    env.context.emit('resize')
+    env.context.emit('slides:change', {
+      type, previousCount: 3, count: 3, index: 0, ...(fields && { updated: [0], fields }),
+    })
+  }
+  env.advance(990)
+  change('set')
+  assert.equal(autoplay.getState().remaining, 1000)
+  env.advance(900)
+  change('update', ['content'])
+  env.advance(500)
+  change('update', ['meta', 'thumb'])
+  assert.equal(autoplay.getState().remaining, 500)
+  assert.equal(env.nextCalls, 0)
+  env.advance(500)
+  assert.equal(env.nextCalls, 1)
+  assert.equal(env.timers.size, 1)
+})
+
+test('refresh restarts autoplay only if active content was refreshed', t => {
+  const env = environment(t)
+  const autoplay = env.install(createAutoplay({ interval: 1000 }))
+  const refresh = updated => env.context.emit('slides:change', { type: 'refresh', updated })
+  env.advance(900)
+  refresh([1])
+  assert.equal(autoplay.getState().remaining, 100)
+  refresh([0])
+  assert.equal(autoplay.getState().remaining, 1000)
+  env.advance(900)
+  refresh()
+  assert.equal(autoplay.getState().remaining, 1000)
+  assert.equal(env.timers.size, 1)
+})
+
 test('countdown waits for transition completion and ignores pure geometry resizes', t => {
   const env = environment(t, { manualTransition: true })
   const autoplay = env.install(createAutoplay({ interval: 1000, pauseOnInteraction: false }))
@@ -373,6 +411,53 @@ for (const completion of ['transition:end', 'motion:idle']) {
     assert.equal(env.nextCalls, 1)
   })
 }
+
+for (const phaseAtBlur of ['drag', 'animation']) {
+  test(`blur during ${phaseAtBlur} ignores a temporary last slide until snap-back finishes`, async t => {
+    const env = environment(t, { count: 2, loop: false })
+    let phase = 'idle'
+    env.context.getRenderState = () => ({ phase })
+    const autoplay = env.install(createAutoplay({ interval: 1000, pauseOnInteraction: false }))
+    env.advance(350)
+    env.viewport.dispatch('pointerdown', { pointerId: 7 })
+    env.setIndex(1)
+    // A native event may flush microtasks between autoplay and swipe listeners.
+    phase = phaseAtBlur
+    env.view.dispatch('blur')
+    await Promise.resolve()
+    assert.equal(autoplay.getState().paused, true)
+    phase = 'animation'
+    env.advance(1000)
+    assert.equal(env.nextCalls, 0)
+    phase = 'idle'
+    env.setIndex(0)
+    env.context.emit('motion:idle', { index: 0, position: 0, reason: 'complete' })
+    assert.equal(autoplay.getState().remaining, 650)
+    env.advance(650)
+    assert.equal(env.nextCalls, 1)
+  })
+}
+
+test('autoplay resumes the remaining interval after a pointer is lost on window blur', async t => {
+  const env = environment(t)
+  env.context.getRenderState = () => ({ phase: 'idle' })
+  const autoplay = env.install(createAutoplay({ interval: 1000, pauseOnInteraction: false }))
+  env.advance(350)
+  env.viewport.dispatch('pointerdown', { pointerId: 7 })
+  env.document.hidden = true
+  env.document.dispatch('visibilitychange')
+  env.view.dispatch('blur')
+  await Promise.resolve()
+  env.advance(2000)
+  assert.equal(env.nextCalls, 0)
+  env.document.hidden = false
+  env.document.dispatch('visibilitychange')
+  assert.equal(autoplay.getState().remaining, 650)
+  env.advance(649)
+  assert.equal(env.nextCalls, 0)
+  env.advance(1)
+  assert.equal(env.nextCalls, 1)
+})
 
 test('visibility, focus and overlapping pointer suspensions preserve a single timer', t => {
   const env = environment(t)

@@ -1,134 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Carousel } from '../src/Carousel.js'
+import { Element } from '../tests/fixture-element.js'
 import { createSwipe } from '../src/plugins/swipe.js'
 import { createParallax } from '../src/plugins/parallax.js'
 import { createLazyLoad } from '../src/plugins/lazyload.js'
 import { createDots } from '../src/plugins/dots.js'
 import { createArrows } from '../src/plugins/arrows.js'
 import { createAutoplay } from '../src/plugins/autoplay.js'
-
-class Element {
-  constructor(tag = 'div') {
-    this.tagName = tag.toUpperCase()
-    this.nodeType = 1
-    this.localName = tag.toLowerCase()
-    this.namespaceURI = 'http://www.w3.org/1999/xhtml'
-    this.style = { touchAction: '', setProperty(name, value) { this[name] = value },
-      getPropertyValue(name) { return this[name] ?? '' }, getPropertyPriority() { return '' },
-      removeProperty(name) { const value = this[name] ?? ''; delete this[name]; return value },
-    }
-    this.dataset = {}
-    this.attributeValues = new Map()
-    this.nodes = []
-    this.parentNode = null
-    this.width = null
-    this.listeners = new Map()
-    this.classes = new Set()
-    this.classList = {
-      add: (...values) => values.forEach(value => this.classes.add(value)),
-      remove: (...values) => values.forEach(value => this.classes.delete(value)),
-      contains: value => this.classes.has(value),
-      toggle: (value, enabled) => {
-        if (enabled ?? !this.classes.has(value)) this.classes.add(value)
-        else this.classes.delete(value)
-      },
-    }
-  }
-
-  get attributes() {
-    const attributes = new Map(this.attributeValues)
-    attributes.set('class', this.className)
-    for (const [key, value] of Object.entries(this.dataset)) {
-      attributes.set(`data-${key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`, value)
-    }
-    return [...attributes].map(([name, value]) => ({ name, value, namespaceURI: null }))
-  }
-  hasAttribute(name) { return this.getAttribute(name) !== null }
-  get id() { return this.getAttribute('id') ?? '' }
-  set id(value) { this.setAttribute('id', value) }
-  get className() { return [...this.classes].join(' ') }
-  set className(value) { this.classes = new Set(value.split(' ').filter(Boolean)) }
-  get childNodes() { return this.nodes }
-  get children() { return this.nodes }
-  get firstChild() { return this.nodes[0] ?? null }
-  get firstElementChild() { return this.nodes[0] ?? null }
-  get nextElementSibling() {
-    return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] ?? null
-  }
-  get offsetWidth() { return this.width ?? this.parentNode?.offsetWidth ?? 100 }
-  get offsetHeight() { return 20 }
-  get scrollHeight() { return 20 }
-  setAttribute(name, value) {
-    this.attributeValues.set(name, String(value))
-    if (name === 'class') this.className = String(value)
-    if (name.startsWith('data-')) this.dataset[name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = String(value)
-  }
-  getAttribute(name) { return this.attributeValues.get(name) ?? null }
-  removeAttribute(name) { this.attributeValues.delete(name) }
-
-  insertBefore(node, reference) {
-    node.remove()
-    const at = reference ? this.nodes.indexOf(reference) : -1
-    if (at < 0) this.nodes.push(node)
-    else this.nodes.splice(at, 0, node)
-    node.parentNode = this
-    return node
-  }
-
-  appendChild(node) { return this.insertBefore(node, null) }
-  append(...nodes) { nodes.forEach(node => this.appendChild(node)) }
-
-  remove() {
-    if (!this.parentNode) return
-    const index = this.parentNode.nodes.indexOf(this)
-    if (index >= 0) this.parentNode.nodes.splice(index, 1)
-    this.parentNode = null
-  }
-
-  replaceChildren(...nodes) {
-    for (const node of [...this.nodes]) node.remove()
-    nodes.forEach(node => this.appendChild(node))
-  }
-
-  set innerHTML(value) { this.replaceChildren(); this.markup = String(value) }
-  get innerHTML() { return this.markup ?? '' }
-
-  cloneNode(deep) {
-    const node = new Element(this.tagName)
-    node.style = { ...this.style }
-    node.className = this.className
-    node.dataset = { ...this.dataset }
-    node.attributeValues = new Map(this.attributeValues)
-    node.markup = this.markup
-    if (deep) for (const child of this.nodes) node.appendChild(child.cloneNode(true))
-    return node
-  }
-
-  addEventListener(type, callback, options = {}) {
-    if (!this.listeners.has(type)) this.listeners.set(type, new Set())
-    this.listeners.get(type).add(callback)
-    options.signal?.addEventListener('abort', () => this.removeEventListener(type, callback), { once: true })
-  }
-  removeEventListener(type, callback) { this.listeners.get(type)?.delete(callback) }
-  dispatchEvent(event) {
-    event.target ??= this
-    for (const callback of [...(this.listeners.get(event.type) ?? [])]) callback(event)
-  }
-  closest() { return null }
-  setPointerCapture() {}
-  releasePointerCapture() {}
-  querySelector(selector) {
-    if (!selector.startsWith('.')) return null
-    const className = selector.slice(1)
-    for (const child of this.nodes) {
-      if (child.classList.contains(className)) return child
-      const nested = child.querySelector(selector)
-      if (nested) return nested
-    }
-    return null
-  }
-}
 
 const clock = { now: 0, next: 0, frames: new Map() }
 globalThis.HTMLElement = Element
@@ -188,6 +67,31 @@ test('loop fills a multi-slide viewport and replicates short loops', () => {
   assert.equal(small.track.children.length, 6)
   assert.equal(small.track.children[3].getAttribute('aria-hidden'), 'true')
   small.carousel.destroy()
+})
+
+for (const redirected of [false, true]) test('uninstalling swipe during a drag settles only its own motion, redirected=' + redirected, async () => {
+  const autoplay = createAutoplay({
+    interval: 60000, pauseOnInteraction: false, pauseOnHover: false, pauseOnFocus: false,
+  })
+  const { carousel, viewport } = mount(100, 4, {
+    transitionDuration: 0, plugins: [createSwipe(), autoplay],
+  })
+  let changes = 0
+  carousel.on('slide:change', () => changes++)
+  try {
+    const event = { pointerId: 1, pointerType: 'touch', isPrimary: true, clientY: 0, button: 0 }
+    viewport.dispatchEvent({ ...event, type: 'pointerdown', clientX: 100 })
+    window.dispatchEvent({ ...event, type: 'pointermove', clientX: 65, preventDefault() {} })
+    assert.equal(carousel.getRenderState().phase, 'drag')
+    if (redirected) carousel.goTo(2)
+    carousel.unuse('swipe')
+    window.dispatchEvent({ ...event, type: 'pointerup', clientX: 65 })
+    await Promise.resolve()
+    assert.equal(carousel.getRenderState().phase, 'idle')
+    assert.equal(carousel.getRenderState().position, redirected ? 200 : 0)
+    assert.equal(changes, redirected ? 1 : 0)
+    assert.equal(autoplay.getState().running, true)
+  } finally { carousel.destroy() }
 })
 
 test('a qualifying swipe advances one slide from its initial logical index', () => {
@@ -803,6 +707,35 @@ test('malformed breakpoint overrides are rejected before cloning normalizes them
   } finally {
     carousel.destroy()
   }
+})
+
+test('off removes scheduled once handlers by their public identity', () => {
+  const { carousel } = mount(100, 2)
+  let calls = 0
+  const handler = () => calls++
+  try {
+    carousel.once('resize', handler)
+    carousel.once('resize', handler)
+    carousel.on('resize', handler)
+    carousel.off('resize', handler)
+    carousel.update({ gap: 1 })
+    assert.equal(calls, 0)
+  } finally { carousel.destroy() }
+})
+
+for (const mode of ['throw', 'reject']) test('plugin cleanup survives logger ' + mode, t => {
+  const { carousel, host } = mount(100, 2)
+  const calls = []
+  const failure = new Error('log')
+  t.mock.method(console, 'error', () => {
+    if (mode === 'reject') return Promise.reject(failure)
+    throw failure
+  })
+  carousel.use({ name: 'first', install() {}, destroy() { calls.push('first') } })
+  carousel.use({ name: 'second', install() {}, destroy() { calls.push('second'); throw new Error('plugin') } })
+  carousel.destroy()
+  assert.deepEqual(calls, ['second', 'first'])
+  assert.equal(host.children.length, 0)
 })
 
 test('once callbacks remain single-use when a preceding listener emits recursively', () => {

@@ -17,6 +17,11 @@ import { SurfaceTransition, isSurfaceTransition } from './transitions/SurfaceTra
 
 const ownedPluginInstances = new WeakSet()
 
+function reportCleanupError(message, error) {
+  try { Promise.resolve(console.error(message, error)).catch(() => {}) }
+  catch { /* Continue releasing the remaining plugin and DOM resources. */ }
+}
+
 /**
  * Position-first carousel.
  *
@@ -536,7 +541,7 @@ export class Carousel {
   #reportTransitionError(name, error) {
     const normalized = error instanceof Error ? error : new Error(String(error))
     if (this.#destroyed) {
-      console.error(`Carousel: transition "${name}" failed`, normalized)
+      reportCleanupError(`Carousel: transition "${name}" failed`, normalized)
       return
     }
     this.#dispatchEvents(() => this.#events.emit('transition:error', { name, error: normalized }))
@@ -1354,18 +1359,7 @@ export class Carousel {
   once(ev, fn) {
     if (this.#destroyed) throw new Error('Carousel is destroyed')
     if (typeof fn !== 'function') throw new TypeError('Carousel: event handler must be a function')
-    let pending = true
-    const unsubscribe = this.#events.once(ev, (...args) => {
-      // An EventBus emission can already have snapshotted this wrapper when
-      // a nested emission consumes it. Guard that stale snapshot explicitly.
-      if (!pending) return
-      pending = false
-      return fn(...args)
-    })
-    return () => {
-      pending = false
-      unsubscribe()
-    }
+    return this.#events.once(ev, fn)
   }
 
   /* ═══════════════ Lifecycle ═══════════════ */
@@ -1383,7 +1377,7 @@ export class Carousel {
     this.#events.emit('destroy')
     for (const name of [...this.#plugins.keys()].reverse()) {
       try { this.unuse(name) }
-      catch (error) { console.error(`Carousel: plugin "${name}" failed to destroy`, error) }
+      catch (error) { reportCleanupError(`Carousel: plugin "${name}" failed to destroy`, error) }
     }
     this.#installingPluginNames.clear()
     this.#queuedNavigation = null

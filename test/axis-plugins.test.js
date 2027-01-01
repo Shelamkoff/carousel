@@ -183,6 +183,26 @@ test('vertical swipe follows Y displacement and only captures after a main-axis 
   assert.equal(viewport.style.touchAction, 'manipulation')
 })
 
+test('window blur cancels the swipe and a fresh pointer can navigate', () => {
+  const { context, eventWindow, pointer, state } = fixture()
+  const swipe = createSwipe()
+  swipe.install(context)
+  try {
+    pointer('pointerdown', 0, 100)
+    pointer('pointermove', 0, 40)
+    emit(eventWindow, 'blur')
+    pointer('pointerup', 0, 20)
+    assert.deepEqual(state.snaps, [0])
+    assert.deepEqual(state.navigations, [])
+    assert.deepEqual(state.releases, [7])
+    state.position = 0
+    pointer('pointerdown', 0, 100, { pointerId: 8 })
+    pointer('pointermove', 0, 30, { pointerId: 8 })
+    pointer('pointerup', 0, 30, { pointerId: 8 })
+    assert.deepEqual(state.navigations.map(args => args[0]), [1])
+  } finally { swipe.destroy() }
+})
+
 test('vertical swipe yields cross-axis pans, ignores foreign pointers, and cancels on geometry changes', () => {
   const { context, viewport, state, pointer } = fixture()
   const swipe = createSwipe()
